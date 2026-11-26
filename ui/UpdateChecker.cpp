@@ -8,6 +8,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QTimer>
 #include <QUrl>
 
 #include "I18nUi.h"
@@ -15,6 +16,18 @@
 namespace {
 
 constexpr int kTimeoutMs = 15000;
+// 连通性探测（不是 ICMP ping，是能真正代表"下载页能不能开"的 HTTPS 探测）
+// 目标用 github.com 首页：releases 页面本身很重，慢网下 HEAD 都可能超时，
+// 而首页能通就说明域名解析 / 网络 / TLS 都正常，后面 api 和下载地址才可用。
+// PDFWORD_UPDATE_PROBE_URL 只给排障/镜像用：不设就用官方地址。
+constexpr const char* kProbeUrl = "https://github.com/";
+constexpr int kProbeTimeoutMs = 6000;
+constexpr int kProbeAttempts = 3;
+
+QUrl probeTarget() {
+    const QString override = qEnvironmentVariable("PDFWORD_UPDATE_PROBE_URL").trimmed();
+    return QUrl(override.isEmpty() ? QString::fromLatin1(kProbeUrl) : override);
+}
 // 列表里既有 prerelease 也有正式版，按版本号自己挑；不依赖 /releases/latest（它只认正式版）
 constexpr const char* kListApi =
     "https://api.github.com/repos/qazwsxwtc/pdftoolkit/releases?per_page=30";
@@ -173,7 +186,39 @@ bool UpdateChecker::isUpgrade(const Release& release, const QString& currentVers
 void UpdateChecker::check(bool interactive) { check(interactive, currentVersion()); }
 
 void UpdateChecker::check(bool interactive, const QString& currentVersionText) {
-    requestReleases(interactive, currentVersionText, false);
+    probeReachable(interactive, currentVersionText, 1);
+}
+
+// 连通性判断：最多探 3 次，任意一次通了就继续取版本；3 次都不通就发 unreachable，
+// 由界面换一个随机时刻再试。探测是异步的，不会卡住界面。
+void UpdateChecker::probeReachable(bool interactive, const QString& currentVersionText,
+                                   int attempt) {
+    QNetworkRequest request(probeTarget());
+    request.setRawHeader("User-Agent",
+                         QStringLiteral("Pdf-Toolkit/%1").arg(currentVersionText).toLatin1());
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(kProbeTimeoutMs);
+
+    QNetworkReply* reply = net_->head(request);
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, interactive, currentVersionText, attempt] {
+                const bool ok = reply->error() == QNetworkReply::NoError;
+                const QString reason = reply->errorString();
+                reply->deleteLater();
+                if (ok) {
+                    requestReleases(interactive, currentVersionText, false);
+                    return;
+                }
+                if (attempt < kProbeAttempts) {
+                    // 三次之间稍等一下再试，避免瞬时抖动被判成断网
+                    QTimer::singleShot(1200, this, [this, interactive, currentVersionText, attempt] {
+                        probeReachable(interactive, currentVersionText, attempt + 1);
+                    });
+                    return;
+                }
+                emit unreachable(reason);
+            });
 }
 
 void UpdateChecker::requestReleases(bool interactive, const QString& currentVersionText,

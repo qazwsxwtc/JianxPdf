@@ -247,7 +247,7 @@ MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr
     // 版本检查器要先于菜单建好，菜单里的「检查更新…」直接用它
     updater_ = new UpdateChecker(this);
     connect(updater_, &UpdateChecker::updateAvailable, this, &MainWindow::showUpdateAvailable);
-    // 下面两个信号只在手动检查时才会发（静默检查没新版本就一声不吭）
+    // noUpdate 只在手动检查时发；failed / unreachable 静默检查也会发（用来记退避时间，不弹框）
     connect(updater_, &UpdateChecker::noUpdate, this, [this](const QString&) {
         QMessageBox::information(this, TR("检查更新"),
                                  TR("已经是最新版本（%1）。").arg(UpdateChecker::currentVersion()));
@@ -260,6 +260,18 @@ MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr
             this, TR("检查更新"),
             TR("检查更新失败：%1；可以稍后再试，或直接访问 %2")
                 .arg(reason, QStringLiteral("https://github.com/qazwsxwtc/pdftoolkit/releases")));
+    });
+
+    connect(updater_, &UpdateChecker::unreachable, this, [this](const QString& reason) {
+        // 连通性探了 3 次都没通：这次就不取版本，换一个随机时刻（10–60 分钟）再判断。
+        // 时间点写进 INI，窗口中途关掉、下次启动还认这个点。
+        const qint64 waitMs = randomMs(10LL * 60 * 1000, 60LL * 60 * 1000);
+        postponeNextUpdateCheck(waitMs, waitMs);
+        QTimer::singleShot(static_cast<int>(waitMs), this, [this] { checkForUpdates(false); });
+        if (!updatePromptInteractive_) return;  // 静默检查不打扰
+        QMessageBox::information(
+            this, TR("检查更新"),
+            TR("连不上 GitHub，本次先不检查更新，稍后会在随机时间自动重试（%1）。").arg(reason));
     });
 
     createMenus();

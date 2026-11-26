@@ -53,8 +53,12 @@ signals:
     void updateAvailable(const UpdateChecker::Release& release);
     void noUpdate(const QString& latestVersion);
     void failed(const QString& reason);
+    // 连 GitHub 都连不上（连续探测 3 次都失败）：本次不取版本，界面安排随机重试
+    void unreachable(const QString& reason);
 
 private:
+    // 先探连通性再取版本：探不通就不浪费一次 API 请求，也不弹"检查失败"
+    void probeReachable(bool interactive, const QString& currentVersion, int attempt);
     void requestReleases(bool interactive, const QString& currentVersion, bool latestOnly);
     void handleReply(QNetworkReply* reply, bool interactive, const QString& currentVersion,
                      bool latestOnly);
