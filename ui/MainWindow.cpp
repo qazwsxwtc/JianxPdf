@@ -3,6 +3,7 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QAbstractButton>
 #include "AppIcon.h"
 
 #include <QApplication>
@@ -13,6 +14,7 @@
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
+#include <QDateTime>
 #include <QDir>
 #include <QDesktopServices>
 #include <QDropEvent>
@@ -33,6 +35,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QScreen>
 #include <QSettings>
 #include <QSpinBox>
@@ -60,6 +63,7 @@
 #include "MetadataDialog.h"
 #include "PageEditorDialog.h"
 #include "PdfViewWidget.h"
+#include "PrintDialog.h"
 #include "SecurityDialog.h"
 #include "WatermarkDialog.h"
 #include "pdfword/page_selection.hpp"
@@ -73,11 +77,76 @@ QString fileExt(const QString& path) {
     return path.mid(dot + 1).toLower();
 }
 
-// 视图状态（面板显隐、停靠侧、日志高度、窗口几何）存在 INI 里，
-// 位置：%APPDATA%\Pdf-Toolkit\Pdf-Toolkit.ini；删掉这个文件就等于恢复默认布局。
+// 视图状态（面板显隐、停靠侧、日志高度、窗口几何）和更新提示偏好（是否自动检查、
+// 忽略过哪个版本）都存在这个 INI 里，位置 %APPDATA%\Pdf-Toolkit\Pdf-Toolkit.ini；
+// 删掉这个文件就等于恢复默认（默认布局 + 启动自动检查更新）。
 QSettings viewSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("Pdf-Toolkit"),
                      QStringLiteral("Pdf-Toolkit"));
+}
+
+// ---- 更新提示的持久化（和视图状态同一个 INI）----
+// update/neverCheck：用户点了「永不再提示」，以后启动不再自动查更新
+// update/skipped  ：用户点了「忽略此版本」，只对这一个版本生效；
+//                   存的是"版本号|pre/|release"，所以预发布版被忽略后，
+//                   同号的正式版发布时仍会再提示一次
+// update/nextCheckAt：下一次允许自动检查的绝对时刻（毫秒时间戳），
+//                   每次检查后随机推后 18–30 小时，失败则只推 1–4 小时。
+//                   这样启动频率再高也不会反复打 GitHub（未登录接口限额 60 次/小时）。
+const char* const kUpdateNeverCheckKey = "update/neverCheck";
+const char* const kUpdateSkippedKey = "update/skipped";
+const char* const kUpdateNextCheckKey = "update/nextCheckAt";
+
+QString updateReleaseToken(const UpdateChecker::Release& release) {
+    return release.version +
+           (release.prerelease ? QStringLiteral("|pre") : QStringLiteral("|release"));
+}
+
+bool updateNeverCheck() {
+    return viewSettings().value(QString::fromLatin1(kUpdateNeverCheckKey), false).toBool();
+}
+
+void setUpdateNeverCheck(bool never) {
+    QSettings settings = viewSettings();
+    settings.setValue(QString::fromLatin1(kUpdateNeverCheckKey), never);
+    settings.sync();
+}
+
+QString updateSkippedToken() {
+    return viewSettings().value(QString::fromLatin1(kUpdateSkippedKey)).toString();
+}
+
+void setUpdateSkippedToken(const QString& token) {
+    QSettings settings = viewSettings();
+    if (token.isEmpty()) {
+        settings.remove(QString::fromLatin1(kUpdateSkippedKey));
+    } else {
+        settings.setValue(QString::fromLatin1(kUpdateSkippedKey), token);
+    }
+    settings.sync();
+}
+
+qint64 randomMs(qint64 minMs, qint64 maxMs) {
+    if (maxMs <= minMs) return minMs;
+    return QRandomGenerator::global()->bounded(minMs, maxMs + 1);
+}
+
+qint64 nextUpdateCheckAt() {
+    return viewSettings().value(QString::fromLatin1(kUpdateNextCheckKey), 0).toLongLong();
+}
+
+// 把"下次可以自动检查"的时刻推到 now + [min,max] 之间（随机，避免所有人同一时间请求）
+void postponeNextUpdateCheck(qint64 minMs, qint64 maxMs) {
+    QSettings settings = viewSettings();
+    settings.setValue(QString::fromLatin1(kUpdateNextCheckKey),
+                      QDateTime::currentMSecsSinceEpoch() + randomMs(minMs, maxMs));
+    settings.sync();
+}
+
+void clearNextUpdateCheck() {
+    QSettings settings = viewSettings();
+    settings.remove(QString::fromLatin1(kUpdateNextCheckKey));
+    settings.sync();
 }
 
 // 非阻塞提示框：写书签这类主动操作要给出明确结果，但不能像模态框那样把主窗口的
@@ -184,6 +253,9 @@ MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr
                                  TR("已经是最新版本（%1）。").arg(UpdateChecker::currentVersion()));
     });
     connect(updater_, &UpdateChecker::failed, this, [this](const QString& reason) {
+        // 失败（断网 / 限流 / 404）：只退避 1–4 小时，下次还有机会重试
+        postponeNextUpdateCheck(1LL * 3600 * 1000, 4LL * 3600 * 1000);
+        if (!updatePromptInteractive_) return;  // 静默检查失败不打扰用户
         QMessageBox::warning(
             this, TR("检查更新"),
             TR("检查更新失败：%1；可以稍后再试，或直接访问 %2")
@@ -212,8 +284,13 @@ MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr
     // 上一次退出时的视图状态（面板显隐/停靠侧/日志高度/窗口几何）优先于默认值
     restoreViewState();
 
-    // 启动后静默查一次版本：有新版才弹，没新版/网络不通都不打扰用户
-    QTimer::singleShot(3000, this, [this] { checkForUpdates(false); });
+    // 启动时的不定时版本检查：这次启动是否"轮到"，上次检查后随机等 18–30 小时才再查；
+    // 轮到的话也不在启动那一刻发请求，而是启动后 10 秒–3 分钟之间随机挑个时刻，
+    // 免得一批客户端同时打 GitHub（未登录接口限额只有 60 次/小时）。
+    if (!updateNeverCheck() && nextUpdateCheckAt() <= QDateTime::currentMSecsSinceEpoch()) {
+        const int delaySec = static_cast<int>(randomMs(10000, 180000) / 1000);
+        QTimer::singleShot(delaySec * 1000, this, [this] { checkForUpdates(false); });
+    }
 }
 
 MainWindow::~MainWindow() {
@@ -688,9 +765,17 @@ void MainWindow::showPreviewMenu(int page, const QPoint& globalPos) {
     menu.addSeparator();
     add(TR("在第 %1 页加书签").arg(page), InlineBookmark);
     add(TR("取消框选"), InlineCancel);
+    menu.addSeparator();
+    // 打印不是"框选动作"，单独一个 action，不参与下面的 InlineAction 分支
+    auto* printPageAct = menu.addAction(TR("打印这一页…"));
+    printPageAct->setToolTip(TR("打开打印窗口，页码预填为当前这一页"));
 
     QAction* chosen = menu.exec(globalPos);
     if (chosen == nullptr) return;
+    if (chosen == printPageAct) {
+        openPrintDialog(page);
+        return;
+    }
     const int action = chosen->data().toInt();
     if (action == InlineNone) return;
     if (action == InlineCancel) {
@@ -1075,6 +1160,9 @@ void MainWindow::createMenus() {
     fileMenu->addAction(TR("移除选中"), this, &MainWindow::removeSelected);
     fileMenu->addAction(TR("清空列表"), this, &MainWindow::clearFiles);
     fileMenu->addSeparator();
+    // 打印放在「文件」里，快捷键沿用系统的 Ctrl+P；能力与预览都在打印窗口里
+    fileMenu->addAction(TR("打印…"), QKeySequence::Print, this, &MainWindow::printPdf);
+    fileMenu->addSeparator();
     fileMenu->addAction(TR("退出"), QKeySequence::Quit, this, &QWidget::close);
 
     // ---- 转换 ----
@@ -1250,6 +1338,18 @@ void MainWindow::createMenus() {
     auto* helpMenu = menuBar()->addMenu(TR("帮助(&H)"));
     helpMenu->addAction(TR("能力报告"), this, &MainWindow::showCapabilityReport);
     helpMenu->addAction(TR("检查更新…"), this, [this] { checkForUpdates(true); });
+    // 关掉自动检查的开关（点过「永不再提示」后自动变未勾选，也能从这儿重新打开）
+    autoUpdateAct_ = helpMenu->addAction(TR("启动时自动检查更新"));
+    autoUpdateAct_->setCheckable(true);
+    autoUpdateAct_->setChecked(!updateNeverCheck());
+    connect(autoUpdateAct_, &QAction::toggled, this, [this](bool on) {
+        setUpdateNeverCheck(!on);
+        if (on) {
+            // 重新打开时把"忽略此版本"和退避时间一起清掉，让下次启动就能查
+            setUpdateSkippedToken(QString());
+            clearNextUpdateCheck();
+        }
+    });
     helpMenu->addSeparator();
     helpMenu->addAction(TR("关于 Pdf-Toolkit…"), this, &MainWindow::showAboutDialog);
 
@@ -1361,11 +1461,19 @@ void MainWindow::showAboutDialog() {
 
 void MainWindow::checkForUpdates(bool interactive) {
     if (updater_ == nullptr) return;
+    // 「永不再提示」只拦自动检查：手动点「检查更新…」是用户主动要结果，照常查
+    if (!interactive && updateNeverCheck()) return;
+    // 这次查完就推后 18–30 小时（手动查也算），别下次启动又立刻打一遍接口
+    postponeNextUpdateCheck(18LL * 3600 * 1000, 30LL * 3600 * 1000);
+    updatePromptInteractive_ = interactive;
     if (interactive) appendLog(TR("正在检查更新…"));
     updater_->check(interactive);
 }
 
 void MainWindow::showUpdateAvailable(const UpdateChecker::Release& release) {
+    // 自动检查时，这个版本被"忽略"过就不再打扰；手动检查始终给结果
+    if (!updatePromptInteractive_ && updateSkippedToken() == updateReleaseToken(release)) return;
+
     QMessageBox box(this);
     box.setWindowTitle(TR("发现新版本"));
     box.setIcon(QMessageBox::Information);
@@ -1389,14 +1497,26 @@ void MainWindow::showUpdateAvailable(const UpdateChecker::Release& release) {
     box.setText(text);
     box.setInformativeText(TR("下载地址：%1").arg(release.downloadUrl));
 
-    auto* download = box.addButton(TR("前往下载"), QMessageBox::AcceptRole);
-    box.addButton(TR("稍后"), QMessageBox::RejectRole);
+    auto* update = box.addButton(TR("立即更新"), QMessageBox::AcceptRole);
+    auto* skip = box.addButton(TR("忽略此版本"), QMessageBox::ActionRole);
+    auto* never = box.addButton(TR("永不再提示"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(update);
     box.exec();
 
-    if (box.clickedButton() == download && !release.downloadUrl.isEmpty() &&
-        !QDesktopServices::openUrl(QUrl(release.downloadUrl))) {
-        QMessageBox::warning(this, TR("检查更新"),
-                             TR("打不开浏览器，请手动访问：%1").arg(release.downloadUrl));
+    const QAbstractButton* clicked = box.clickedButton();
+    if (clicked == update) {
+        if (!release.downloadUrl.isEmpty() && !QDesktopServices::openUrl(QUrl(release.downloadUrl))) {
+            QMessageBox::warning(this, TR("检查更新"),
+                                 TR("打不开浏览器，请手动访问：%1").arg(release.downloadUrl));
+        }
+    } else if (clicked == skip) {
+        setUpdateSkippedToken(updateReleaseToken(release));
+        appendLog(TR("已忽略版本 %1 的更新提示").arg(release.version));
+    } else if (clicked == never) {
+        setUpdateNeverCheck(true);
+        setUpdateSkippedToken(QString());
+        if (autoUpdateAct_ != nullptr) autoUpdateAct_->setChecked(false);
+        appendLog(TR("已关闭更新提示，可在「帮助 → 启动时自动检查更新」重新打开"));
     }
 }
 
@@ -2038,6 +2158,53 @@ void MainWindow::openOcr() {
     if (source.isEmpty()) return;
     OcrDialog dlg(converter_->pdfBackend(), source, this);
     connect(&dlg, &OcrDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
+    dlg.exec();
+}
+
+// ---- 打印 --------------------------------------------------------------------
+//
+// 和别的工具一样先定源：正在预览的就是它；没有预览就按「唯一选中 > 让用户选」。
+// 预览里的文档句柄直接复用（不用再解析一遍），没预览过的文件才临时 open 一次。
+
+void MainWindow::printPdf() { openPrintDialog(0); }
+
+void MainWindow::openPrintDialog(int onlyPage) {
+    QString source = viewer_ != nullptr ? viewer_->currentPath() : QString();
+    std::shared_ptr<pw::IPdfDocument> document;
+
+    if (source.isEmpty()) {
+        source = choosePdfSource();
+        if (source.isEmpty()) return;
+    }
+    if (viewer_ != nullptr && source == viewer_->currentPath()) document = viewer_->document();
+
+    if (!document) {
+        auto backend = converter_->pdfBackend();
+        if (backend == nullptr) {
+            QMessageBox::warning(this, TR("打印"), TR("PDF 后端不可用，无法打开这个文件。"));
+            return;
+        }
+        if (!backend->available()) {
+            QMessageBox::warning(this, TR("打印"),
+                                 TR("PDF 后端不可用，无法打开这个文件：%1")
+                                     .arg(QString::fromStdString(backend->unavailableReason())));
+            return;
+        }
+        auto opened = backend->open(pw::fsPath(source.toUtf8().toStdString()));
+        if (!opened.ok()) {
+            QMessageBox::warning(this, TR("打印"), TR("打不开这个 PDF：%1")
+                                                     .arg(QString::fromStdString(
+                                                         opened.status().toString())));
+            return;
+        }
+        document = opened.value();
+    }
+
+    const int currentPage = (viewer_ != nullptr && !viewer_->currentPath().isEmpty())
+                                ? viewer_->currentPage()
+                                : 1;
+    PrintDialog dlg(document, source, currentPage, onlyPage, this);
+    connect(&dlg, &PrintDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
     dlg.exec();
 }
 

@@ -203,7 +203,8 @@ void UpdateChecker::handleReply(QNetworkReply* reply, bool interactive,
             requestReleases(interactive, currentVersionText, true);
             return;
         }
-        if (interactive) emit failed(why);
+        // 失败一律上报：界面自己决定要不要弹框（静默检查只用来记退避时间）
+        emit failed(why);
     };
 
     if (reply->error() != QNetworkReply::NoError) {
@@ -250,7 +251,7 @@ void UpdateChecker::handleReply(QNetworkReply* reply, bool interactive,
     if (!found) {
         // 列表里只有预发布版（稳定通道全部跳过了）：不折腾 latest，直接把话说清楚
         if (skippedPrerelease) {
-            if (interactive) emit failed(TR("目前只发布了预发布版，正式版发布后会提示"));
+            emit failed(TR("目前只发布了预发布版，正式版发布后会提示"));
             return;
         }
         tryLatestOrFail(TR("仓库里还没有可用的发布版本"));

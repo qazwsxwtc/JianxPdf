@@ -92,6 +92,8 @@ private slots:
     void openForm();
     void showCapabilityReport();
     void showAboutDialog();
+    // 打印：开打印窗口（打印机能力 + 实时预览 + 页码/份数/缩放），打印当前预览的 PDF
+    void printPdf();
     // 检查更新：interactive=false 是启动时的静默检查（没新版本就不吭声）
     void checkForUpdates(bool interactive);
     void showUpdateAvailable(const UpdateChecker::Release& release);
@@ -176,6 +178,8 @@ private:
     void reloadAfterInline(const QString& output, int page, int scrollValue = -1);
     // 在预览里直接加一条书签（标题默认"第 N 页"）
     void addBookmarkHere(int page);
+    // 打印窗口的统一入口：onlyPage > 0 时只打这一页（预览右键菜单），0 = 按窗口里的选择
+    void openPrintDialog(int onlyPage);
 
     std::shared_ptr<pw::Converter> converter_;
     std::shared_ptr<pw::JobQueue> jobs_;
@@ -208,6 +212,10 @@ private:
     QPointer<QDialog> editDialog_;
     // GitHub Releases 的版本检查器（启动时静默查一次 + 帮助菜单手动查）
     UpdateChecker* updater_ = nullptr;
+    // 本次检查是不是用户手动点的：自动检查要跳过"忽略此版本"
+    bool updatePromptInteractive_ = false;
+    // 「启动时自动检查更新」勾选项（点过「永不再提示」后会变成未勾选）
+    QAction* autoUpdateAct_ = nullptr;
     // 预览里正等着框选的那个编辑动作（0 = 没有；取值见 MainWindow.cpp 的 InlineAction）
     int inlineAction_ = 0;
     // 冒烟用：非空时 applyInlineEdit 不弹输入框，直接用这里的文本

@@ -30,6 +30,7 @@
 #include <QRubberBand>
 #include <QPixmap>
 #include <QPlainTextEdit>
+#include <QPrintPreviewWidget>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
@@ -73,6 +74,7 @@
 #include "MetadataDialog.h"
 #include "PageEditorDialog.h"
 #include "PdfViewWidget.h"
+#include "PrintDialog.h"
 #include "SecurityDialog.h"
 #include "WatermarkDialog.h"
 #include "pdfword/converter.hpp"
@@ -154,7 +156,7 @@ int main(int argc, char** argv) {
         TR("抽取页面…"), TR("页面编辑…"),
         TR("元数据…"), TR("加密 / 解密…"), TR("压缩…"),
         TR("水印…"), TR("图片转 PDF…"),
-        TR("添加文件…"), TR("清空列表"),
+        TR("添加文件…"), TR("清空列表"), TR("打印…"),
         TR("修改文字、图片…"), TR("注释批注…"), TR("添加超链接…"),
         TR("查找替换…"), TR("表单处理…")};
     QStringList actions;
@@ -169,6 +171,23 @@ int main(int argc, char** argv) {
     check(!actions.contains(TR("文档工具…")), TR("PDF 工具菜单里不再有“文档工具…”"));
     check(actions.contains(TR("关于 Pdf-Toolkit…")), TR("帮助菜单里有“关于 Pdf-Toolkit…”"));
     check(actions.contains(TR("检查更新…")), TR("帮助菜单里有“检查更新…”"));
+    QAction* autoUpdate = nullptr;
+    for (auto* a : window.findChildren<QAction*>()) {
+        if (a->text() == TR("启动时自动检查更新")) autoUpdate = a;
+    }
+    check(autoUpdate != nullptr && autoUpdate->isCheckable(),
+          TR("“启动时自动检查更新”是可勾选项"));
+    if (autoUpdate != nullptr) {
+        // 「永不再提示」= 关掉这个开关：必须落到 INI，重启后就不该再自动提示
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                           QStringLiteral("Pdf-Toolkit"), QStringLiteral("Pdf-Toolkit"));
+        autoUpdate->setChecked(false);
+        check(settings.value(QStringLiteral("update/neverCheck")).toBool(),
+              TR("关掉“启动时自动检查更新”会写进 INI（重启后不再自动提示）"));
+        autoUpdate->setChecked(true);
+        check(!settings.value(QStringLiteral("update/neverCheck")).toBool(),
+              TR("重新勾上会撤掉 INI 里的“永不再提示”标记"));
+    }
     check(QString::fromLatin1(PDFWORD_APP_VERSION) == QStringLiteral("0.0.4"),
           TR("关于窗口写的版本号是 0.0.4"));
 
@@ -434,6 +453,40 @@ int main(int argc, char** argv) {
               TR("OCR 窗口显示引擎能力（可用语言/不可用原因）"));
         check(ocrDlg->findChild<QPushButton*>(QStringLiteral("ocrStartButton")) != nullptr,
               TR("OCR 窗口有开始识别按钮"));
+
+        // ---- 打印窗口：打印机能力 + 实时预览 ----
+        auto printDoc = converter->pdfBackend()->open(pw::fsPath(sample.toUtf8().toStdString()));
+        check(printDoc.ok(), TR("打印用的 PDF 能打开"));
+        if (printDoc.ok()) {
+            auto printDlg = std::make_unique<PrintDialog>(printDoc.value(), sample, 1, 0, nullptr);
+            auto* printerCombo = printDlg->findChild<QComboBox*>(QStringLiteral("printPrinter"));
+            auto* paperCombo = printDlg->findChild<QComboBox*>(QStringLiteral("printPaper"));
+            auto* scaling = printDlg->findChild<QComboBox*>(QStringLiteral("printScaling"));
+            auto* preview = printDlg->findChild<QPrintPreviewWidget*>(QStringLiteral("printPreview"));
+            auto* submit = printDlg->findChild<QPushButton*>(QStringLiteral("printSubmit"));
+            const bool hasPrinter =
+                printerCombo != nullptr && !printerCombo->currentData().toString().isEmpty();
+            check(printerCombo != nullptr, TR("打印窗口列出了本机打印机"));
+            check(paperCombo != nullptr && scaling != nullptr && preview != nullptr && submit != nullptr,
+                  TR("打印窗口有纸张/缩放/预览/打印按钮"));
+            if (hasPrinter) {
+                check(paperCombo->count() > 0, TR("纸张下拉列出了驱动支持的尺寸"));
+                check(scaling->count() == 3, TR("缩放有「适合/实际/自定义」三档"));
+                // 首次预览是 singleShot(0) 生成的，这里转一圈事件循环让它真跑起来
+                printDlg->show();
+                QApplication::processEvents();
+                QApplication::processEvents();
+                check(preview->pageCount() == printDoc.value()->info().pageCount,
+                      TR("打印预览生成了与文档页数一致的页面"));
+                check(submit->isEnabled(), TR("有效页码时打印按钮可用"));
+            }
+            QDir().mkpath(shotDir);
+            const QString printShot = QDir(shotDir).filePath(QStringLiteral("print-dialog.png"));
+            const QPixmap printPixmap = printDlg->grab();
+            check(printPixmap.save(printShot, "PNG"),
+                  TR("截图 %1（%2x%3）").arg(printShot).arg(printPixmap.width()).arg(printPixmap.height()));
+            printDlg->hide();
+        }
 
         // ---- 编辑与批注：5 个窗口的关键控件都在 ----
         auto* annotKind = annotDlg->findChild<QComboBox*>(QStringLiteral("annotKind"));

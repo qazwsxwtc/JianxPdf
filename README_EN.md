@@ -415,7 +415,7 @@ selects it first):
 
 | Menu | Items | Purpose |
 | --- | --- | --- |
-| File(&F) | Add files… / Remove selected / Clear list / Exit | Add files to the pending list (PDF, docx, doc, odt, rtf, txt, xlsx, pptx) |
+| File(&F) | Add files… / Remove selected / Clear list ‖ Print… (`Ctrl+P`) / Exit | Add files to the pending list (PDF, docx, doc, odt, rtf, txt, xlsx, pptx); “Print…” opens the print window (printer capabilities + live preview) |
 | Convert(&C) | Start conversion… (`Ctrl+Enter`) | First shows the **target format dialog**: file list + `pdf` / `docx` choice + output directory (empty = next to the source) + PDF password; only after confirming are jobs queued |
 | PDF Tools(&P) | Merge PDFs… / Split PDF… / Extract pages… / Page editor… ‖ Metadata… / Encrypt / Decrypt… / Compress… / Watermark… / Images to PDF… / OCR text recognition… (the first four are page-level, the six after the separator are document-level, each opens its own window) | See the table below |
 | Edit & Annotate(&E) | Edit text & images… / Annotations… / Add hyperlink… / Find & replace… / Forms… | See "Edit & Annotate menu items" below |
@@ -605,6 +605,37 @@ selected PDF in the list → a drop-down when several → a log message when the
 The "output page order" list in `Page editor…` is the final page sequence: deleting a page removes a
 row, reordering moves rows, rotating/cropping marks that row; files are only written when you save.
 `Esc` or `Close` leaves the source untouched.
+
+### Print (print preview + printer capabilities)
+
+`File → Print…` (`Ctrl+P`), or right-click a page in the preview and pick `Print this page…`
+(the page number is pre-filled).
+
+The left side lists what the local printer reports plus this job's options; the right side is a
+**live preview** that repaints as soon as paper, orientation or scaling changes:
+
+| Area | Contents |
+| --- | --- |
+| Printer | Driver list (default / network printers marked), plus everything `QPrinterInfo` reports: state, location, model, number of supported paper sizes, custom-size support, supported dpi, duplex modes, colour modes, largest paper |
+| Paper & orientation | Paper size (taken from the driver list, with mm dimensions), portrait/landscape, “auto-rotate pages to fit the paper” (a landscape page on portrait paper is turned 90° to fill more of the printable area) |
+| Copies & output | Copies, duplex (none / long edge / short edge — simplex-only printers list just “none”), colour mode (colour / grayscale) |
+| Page range | All pages / current page / explicit range (`1-3,5`; an out-of-range or empty selection turns the summary red and disables **Print**) |
+| Scaling | Fit printable area (default) / actual size 100 % (overflow is clipped) / custom 10–400 % |
+
+How it works:
+
+- Capabilities come entirely from `QPrinterInfo` (`supportedPageSizes` / `supportedResolutions` /
+  `supportedDuplexModes` / `supportedColorModes` / `supportsCustomPageSizes`); whatever the driver
+  reports is what gets listed — no hard-coded paper table.
+- Preview and real printing share **one drawing path**: page pixel size is derived from
+  `printer->resolution()`, the bitmap comes from core's `renderPage()`, and it is centred inside the
+  printable area at the page's pt size — so the preview is exactly what gets printed. While
+  previewing, the render long side is capped at 2000 px so previewing a whole document stays fast.
+- Printing uses `QPrinter::HighResolution` (the driver's highest dpi); core's `renderMaxSide = 4096`
+  cap still applies, which is roughly 495 dpi for A4 — higher dpi only makes the paper coordinates
+  finer, not the job slower.
+- With no printer installed, the window says so (and points at Windows settings), **Print** is
+  disabled, and no empty job is submitted.
 
 ## Packaging and installers
 
