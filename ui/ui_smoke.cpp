@@ -188,8 +188,8 @@ int main(int argc, char** argv) {
         check(!settings.value(QStringLiteral("update/neverCheck")).toBool(),
               TR("重新勾上会撤掉 INI 里的“永不再提示”标记"));
     }
-    check(QString::fromLatin1(PDFWORD_APP_VERSION) == QStringLiteral("0.0.4"),
-          TR("关于窗口写的版本号是 0.0.4"));
+    check(QString::fromLatin1(PDFWORD_APP_VERSION) == QStringLiteral("0.0.5"),
+          TR("关于窗口写的版本号是 0.0.5"));
 
     // 版本检查只比版本号、不比字符串：v 前缀要忽略，"0.0.10" 要大于 "0.0.9"
     check(UpdateChecker::isNewer(QStringLiteral("v0.0.4"), QStringLiteral("0.0.3")),
