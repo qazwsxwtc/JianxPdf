@@ -81,9 +81,10 @@ private slots:
     void openSecurity();
     void openCompress();
     void openWatermark();
+    void openRedact();
     void openImageToPdf();
     void openOcr();
-    // 「批量」菜单：op 取 BatchOp 的整数值（见 BatchDialog.h），八类操作共用一个批量窗口
+    // 「批量」菜单：op 取 BatchOp 的整数值（见 BatchDialog.h），九类操作共用一个批量窗口
     void openBatch(int op);
     // 编辑与批注：5 个子功能，各开一个窗口
     void openTextImage();
@@ -121,6 +122,9 @@ private:
     void createCentral();
     void appendLog(const QString& text);
     void applyJob(const pw::JobInfo& info);
+    // 状态栏那枚任务进度：按 JobQueue 快照汇总"本轮"任务，空闲时整条收起
+    void refreshJobProgress();
+    void finishJobProgress();
     // 首次显示前把窗口摆到主屏可用区域的中心（多屏时跟随主屏，不压到任务栏）
     void centerOnScreen();
     void dockFileList(bool rightSide);
@@ -192,7 +196,12 @@ private:
     QSplitter* splitter_ = nullptr;
     PdfViewWidget* viewer_ = nullptr;
     QPlainTextEdit* logView_ = nullptr;
+    // 任务进度：host 是整个胶囊（细条 + 文字），空闲时隐藏；只有转换任务在跑才出现
+    QWidget* progressHost_ = nullptr;
     QProgressBar* progress_ = nullptr;
+    QLabel* progressText_ = nullptr;
+    // 本轮任务是从哪个 job id 开始的（队列里的历史任务不参与汇总）；0 = 当前没有进行中的一轮
+    int batchFirstJobId_ = 0;
     QActionGroup* dockSideGroup_ = nullptr;
     QAction* dockLeftAct_ = nullptr;
     QAction* dockRightAct_ = nullptr;

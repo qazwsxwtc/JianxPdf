@@ -48,7 +48,7 @@ double nextZoomDown(double current) {
     return kZoomSteps[0];
 }
 
-// 导航条的高度：这条最后挂在主窗口状态栏里，和 0% 进度条同一行
+// 导航条的高度：这条最后挂在主窗口状态栏里，和任务进度同一行
 const int kNavBarHeight = 30;
 // 连续滚动的版式参数：页间距、四周留白、预渲染范围（视口上下各多渲染这么多像素）
 const int kPageGap = 14;
@@ -118,7 +118,7 @@ PdfViewWidget::PdfViewWidget(std::shared_ptr<pw::IPdfBackend> backend, QWidget* 
 }
 
 void PdfViewWidget::createNavBar() {
-    // 导航控件条：不占预览区的位置，交给主窗口挂到状态栏上（和 0% 进度条同一行）。
+    // 导航控件条：不占预览区的位置，交给主窗口挂到状态栏上（和任务进度同一行）。
     // 左边排 上一页/下一页/放大/缩小/[页码]/总页数/百分比，最右边一个折叠按钮。
     navBar_ = new QWidget(this);
     navBar_->setObjectName(QStringLiteral("pageNav"));

@@ -12,6 +12,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "I18nUi.h"
+#include "pdfword/redact.hpp"
 #include "pdfword/result.hpp"
 
 // 转换类窗口可入列的文档扩展名（小写、不带点）。批量转换与「转换」窗口共用一份，
@@ -50,6 +51,31 @@ inline QString resultSummaryHtml(int ok, int fail, int skip,
                .arg(TR("，"))
                .arg(TR("跳过 %1").arg(skip));
     return html;
+}
+
+// 脱敏类型的中文名（复选框、日志、完成提示共用一份，别各写一套）
+inline QString redactKindName(unsigned kind) {
+    switch (kind) {
+        case pw::RedactPhone: return TR("手机号");
+        case pw::RedactIdCard: return TR("身份证号");
+        case pw::RedactBankCard: return TR("银行卡号");
+        case pw::RedactPassport: return TR("护照号");
+        case pw::RedactEmail: return TR("邮箱");
+        case pw::RedactAddress: return TR("地址");
+        default: return QString();
+    }
+}
+
+// "手机号 3、邮箱 1" 这种按类型拆开的摘要；没有命中的类型不出现
+inline QString redactKindSummary(const pw::RedactReport& report) {
+    QStringList parts;
+    if (report.phone > 0) parts << TR("%1 %2").arg(redactKindName(pw::RedactPhone)).arg(report.phone);
+    if (report.idCard > 0) parts << TR("%1 %2").arg(redactKindName(pw::RedactIdCard)).arg(report.idCard);
+    if (report.bankCard > 0) parts << TR("%1 %2").arg(redactKindName(pw::RedactBankCard)).arg(report.bankCard);
+    if (report.passport > 0) parts << TR("%1 %2").arg(redactKindName(pw::RedactPassport)).arg(report.passport);
+    if (report.email > 0) parts << TR("%1 %2").arg(redactKindName(pw::RedactEmail)).arg(report.email);
+    if (report.address > 0) parts << TR("%1 %2").arg(redactKindName(pw::RedactAddress)).arg(report.address);
+    return parts.join(TR("、"));
 }
 
 // 在后台线程跑一次耗时操作，同时把窗口里的进度条切到"忙碌"动画（0,0）。

@@ -8,6 +8,7 @@
 #include "pdfword/edit.hpp"
 #include "pdfword/page_ops.hpp"
 #include "pdfword/raster.hpp"
+#include "pdfword/redact.hpp"
 #include "pdfword/result.hpp"
 
 namespace pw {
@@ -156,6 +157,15 @@ public:
     virtual Status replaceImage(const fs::path& input, const fs::path& output, int page,
                                 const RectD& rect, const fs::path& imagePath,
                                 const std::string& password = std::string()) = 0;
+
+    // 红敏脱敏：按规则找手机号 / 身份证 / 银行卡 / 护照号 / 邮箱 / 地址（见 RedactOptions），
+    // 命中处做**真删除**（redaction）并压黑块，再另存到 output，不动 input。
+    // 只认文字层：扫描件请先用 OCR 生成文字层。kinds = 0 返回 InvalidArgument。
+    // 一处都没命中时返回成功、report->total == 0，且不会生成 output。
+    virtual Status redactSensitive(const fs::path& input, const fs::path& output,
+                                   const RedactOptions& options,
+                                   const std::string& password = std::string(),
+                                   RedactReport* report = nullptr) = 0;
 
     // 按矩形就地改写：只处理 page（0 基）上 rect 里那一块——先铺白底盖掉原文再写新字，
     // 不动这一块以外的东西，也不去整篇搜同一个词（与 replaceText 的分工就在这里）。

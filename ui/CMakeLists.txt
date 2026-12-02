@@ -28,6 +28,8 @@ set(PDFWORD_UI_SOURCES
     CompressDialog.h
     WatermarkDialog.cpp
     WatermarkDialog.h
+    RedactDialog.cpp
+    RedactDialog.h
     ImageToPdfDialog.cpp
     ImageToPdfDialog.h
     OcrDialog.cpp

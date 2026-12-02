@@ -25,6 +25,7 @@
 
 #include "pdfword/ocr.hpp"
 #include "pdfword/path_util.hpp"
+#include "redact_detect.hpp"
 
 namespace pw {
 namespace {
@@ -3887,6 +3888,248 @@ Status writeImageWatermarked(fz_context* ctx, const fs::path& input, const fs::p
     return Status::success();
 }
 
+// ---------------------------------------------------------------------------
+// 红敏脱敏：把每页文字拆成“码位 + 外接框”，规则命中后做真删除 + 压黑块
+// ---------------------------------------------------------------------------
+//
+// 为什么要真删而不是白（黑）框覆盖：框只是叠在页面上的一个矩形，原文字还在
+// 内容流里，选中 / 复制 / 搜索照样能拿到。这里用 sanitize filter 递归遍历页面与
+// Form XObject，把与命中框相交的字形整个丢掉，再把黑块作为独立内容流追加到页尾。
+// 注意：pdf_redact_page 在这版 MuPDF 上只画黑块、原文字仍留在内容流里，
+// 直接用它做的“脱敏”是不安全的，所以不走它。
+
+void collectPageCells(fz_stext_page* stext, std::vector<redact_detail::Cell>* out) {
+    for (fz_stext_block* block = stext->first_block; block != nullptr; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+        for (fz_stext_line* line = block->u.t.first_line; line != nullptr; line = line->next) {
+            // 行间插换行：号码 / 邮箱不会被拼到下一行去
+            if (!out->empty()) {
+                redact_detail::Cell nl;
+                nl.cp = U'\n';
+                out->push_back(nl);
+            }
+            fz_rect prev = fz_empty_rect;
+            for (fz_stext_char* ch = line->first_char; ch != nullptr; ch = ch->next) {
+                if (ch->c <= 0) continue;
+                // stext 的 quad 已经是显示空间（与 searchTextInDoc 一致，不能再乘 ctm）
+                const fz_rect dr = fz_rect_from_quad(ch->quad);
+                if (!fz_is_empty_rect(prev)) {
+                    const double gap = double(dr.x0) - double(prev.x1);
+                    if (gap > double(ch->size) * 0.28 && gap < double(ch->size) * 3.0) {
+                        redact_detail::Cell sp;
+                        sp.cp = U' ';
+                        sp.rect = rectFromFz(fz_make_rect(prev.x1, dr.y0, dr.x0, dr.y1));
+                        sp.hasRect = true;
+                        out->push_back(sp);
+                    }
+                }
+                redact_detail::Cell c;
+                c.cp = static_cast<char32_t>(ch->c);
+                c.rect = rectFromFz(dr);
+                c.hasRect = true;
+                out->push_back(c);
+                prev = dr;
+            }
+        }
+    }
+}
+
+// 每个命中框都在显示空间（与 stext 一致）；filter 回调里的 bbox 是字形空间，
+// 先 trm 再 ctm 才落到显示空间。
+struct RedactFilterCtx {
+    const std::vector<fz_rect>* boxes = nullptr;
+    int removed = 0;
+};
+
+int redactTextFilter(fz_context*, void* opaque, int*, int, fz_matrix trm, fz_matrix ctm,
+                     fz_rect bbox) {
+    auto* c = static_cast<RedactFilterCtx*>(opaque);
+    const fz_rect disp = fz_transform_rect(bbox, fz_concat(trm, ctm));
+    for (const fz_rect& box : *c->boxes) {
+        if (!fz_is_empty_rect(fz_intersect_rect(disp, box))) {
+            ++c->removed;
+            return 1;  // 1 = 删掉这个字形
+        }
+    }
+    return 0;
+}
+
+// 黑块直接画进页面内容流（用户空间，y 向上），不依赖批注：批注可以被删掉/隐藏。
+std::string blackBoxOps(const std::vector<fz_rect>& userBoxes) {
+    std::string ops = "q\n0 0 0 rg\n";
+    char line[128];
+    for (const fz_rect& r : userBoxes) {
+        const double w = r.x1 - r.x0;
+        const double h = r.y1 - r.y0;
+        if (w <= 0 || h <= 0) continue;
+        std::snprintf(line, sizeof(line), "%.3f %.3f %.3f %.3f re f\n", r.x0, r.y0, w, h);
+        ops += line;
+    }
+    ops += "Q\n";
+    return ops;
+}
+
+Status writeRedacted(fz_context* ctx, const fs::path& input, const fs::path& output,
+                     const RedactOptions& options, const std::string& password,
+                     RedactReport* report) {
+    RedactReport local;
+    char msg[512] = {0};
+    bool failed = false;
+    pdf_document* doc = nullptr;
+
+    fz_try(ctx) { doc = openPdfForEdit(ctx, input, password); }
+    fz_catch(ctx) {
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+        failed = true;
+    }
+    if (failed) return Status::error(ErrorCode::IoError, msg);
+    if (doc == nullptr) return Status::error(ErrorCode::IoError, pw::i18n::t("无法打开源 PDF"));
+
+    const int pageCount = pdf_count_pages(ctx, doc);
+    for (int i = 0; i < pageCount && !failed; ++i) {
+        fz_page* pg = nullptr;
+        fz_stext_page* stext = nullptr;
+        fz_try(ctx) {
+            pg = fz_load_page(ctx, reinterpret_cast<fz_document*>(doc), i);
+            stext = fz_new_stext_page_from_page(ctx, pg, nullptr);
+        }
+        fz_catch(ctx) { stext = nullptr; }
+        if (pg != nullptr) fz_drop_page(ctx, pg);
+        if (stext == nullptr) continue;
+
+        std::vector<redact_detail::Cell> cells;
+        collectPageCells(stext, &cells);
+        fz_drop_stext_page(ctx, stext);
+
+        const std::vector<redact_detail::Match> matches =
+            redact_detail::detectSensitive(cells, options.kinds);
+        if (matches.empty()) continue;
+
+        std::vector<RectD> boxes;
+        int phone = 0, idCard = 0, bankCard = 0, passport = 0, email = 0, address = 0;
+        for (const redact_detail::Match& m : matches) {
+            RectD box;
+            bool has = false;
+            for (std::size_t k = m.begin; k < m.end && k < cells.size(); ++k) {
+                if (!cells[k].hasRect) continue;
+                const RectD& r = cells[k].rect;
+                if (!has) {
+                    box = r;
+                    has = true;
+                } else {
+                    box.x0 = std::min(box.x0, r.x0);
+                    box.y0 = std::min(box.y0, r.y0);
+                    box.x1 = std::max(box.x1, r.x1);
+                    box.y1 = std::max(box.y1, r.y1);
+                }
+            }
+            if (!has || box.width() < 0.5 || box.height() < 0.5) continue;
+
+            // 黑块四周留一点余量，避免字边 / 下划线露在外面
+            box.x0 -= 0.8;
+            box.y0 -= 0.6;
+            box.x1 += 0.8;
+            box.y1 += 0.6;
+            boxes.push_back(box);
+
+            switch (m.kind) {
+                case RedactPhone: ++phone; break;
+                case RedactIdCard: ++idCard; break;
+                case RedactBankCard: ++bankCard; break;
+                case RedactPassport: ++passport; break;
+                case RedactEmail: ++email; break;
+                case RedactAddress: ++address; break;
+                default: break;
+            }
+        }
+        if (boxes.empty()) continue;
+
+        // 命中框统一换到 PDF 用户空间：filter 回调拿到的 ctm 是“内容空间 → 用户空间”，
+        // 黑块也直接按用户空间画进内容流。
+        std::vector<fz_rect> userBoxes;
+        userBoxes.reserve(boxes.size());
+        pdf_page* page = nullptr;
+        RedactFilterCtx filterCtx;
+        int removed = 0;
+        fz_try(ctx) {
+            page = pdf_load_page(ctx, doc, i);
+            const PageTransform t = pageTransform(ctx, pdf_lookup_page_obj(ctx, doc, i));
+            for (const RectD& r : boxes) {
+                // t.ctm 按 MuPDF 头文件是 fitz(显示) → PDF(用户)，正是这里要的方向；
+                // rectToUser 用的是逆矩阵，只在无旋转页面上与之等价。
+                userBoxes.push_back(fz_transform_rect(fz_make_rect(r.x0, r.y0, r.x1, r.y1), t.ctm));
+            }
+            filterCtx.boxes = &userBoxes;
+
+            // 用 sanitize filter 递归删字形：pdf_redact_page 在这版 MuPDF 上只画黑块、
+            // 实际没把文字从内容流里删掉，不能拿来当脱敏用。
+            pdf_sanitize_filter_options sopts = {};
+            sopts.opaque = &filterCtx;
+            sopts.text_filter = redactTextFilter;
+            pdf_filter_factory factories[2] = {{pdf_new_sanitize_filter, &sopts},
+                                               {nullptr, nullptr}};
+            pdf_filter_options fopts = {};
+            fopts.recurse = 1;  // 文字可能藏在 Form XObject 里，必须递归
+            fopts.instance_forms = 1;  // 每页单独过滤一份，别把共享的 Form 改到别的页
+            fopts.filters = factories;
+            pdf_filter_page_contents(ctx, doc, page, &fopts);
+            removed = filterCtx.removed;
+
+            // 黑块追加成独立内容流，压在页面最上层
+            pdf_obj* pageobj = pdf_lookup_page_obj(ctx, doc, i);
+            pdf_obj* boxStream = addOpsStream(ctx, doc, blackBoxOps(userBoxes));
+            pdf_obj* contents = pdf_dict_get(ctx, pageobj, PDF_NAME(Contents));
+            if (pdf_is_array(ctx, contents)) {
+                pdf_array_push_drop(ctx, contents, boxStream);
+            } else {
+                pdf_obj* arr = pdf_new_array(ctx, doc, 2);
+                if (contents != nullptr) pdf_array_push(ctx, arr, contents);
+                pdf_array_push_drop(ctx, arr, boxStream);
+                pdf_dict_put_drop(ctx, pageobj, PDF_NAME(Contents), arr);
+            }
+        }
+        fz_always(ctx) {
+            if (page != nullptr) pdf_drop_page(ctx, page);
+        }
+        fz_catch(ctx) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+            failed = true;
+        }
+        if (failed) break;
+        if (removed <= 0) {
+            std::snprintf(msg, sizeof(msg), pw::i18n::t("第 %d 页脱敏没有生效"), i + 1);
+            failed = true;
+            break;
+        }
+
+        ++local.pages;
+        local.total += static_cast<int>(boxes.size());
+        local.phone += phone;
+        local.idCard += idCard;
+        local.bankCard += bankCard;
+        local.passport += passport;
+        local.email += email;
+        local.address += address;
+    }
+
+    // 一处都没命中：不写文件，让调用方按“未发现敏感信息”处理
+    if (!failed && local.total > 0) {
+        fz_try(ctx) {
+            pdf_write_options wo = writeOptions();
+            savePdfDocU8(ctx, doc, output, &wo);
+        }
+        fz_catch(ctx) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+            failed = true;
+        }
+    }
+    pdf_drop_document(ctx, doc);
+
+    if (failed) return Status::error(ErrorCode::IoError, msg[0] != '\0' ? msg : pw::i18n::t("脱敏失败"));
+    if (report != nullptr) *report = local;
+    return Status::success();
+}
+
 class MuPdfBackend : public IPdfBackend {
 public:
     explicit MuPdfBackend(const Config& config) : maxSide_(config.renderMaxSide) {}
@@ -4148,6 +4391,21 @@ public:
         });
     }
 
+    Status redactSensitive(const fs::path& input, const fs::path& output,
+                           const RedactOptions& options, const std::string& password,
+                           RedactReport* report) override {
+        if (input.empty() || output.empty()) {
+            return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("输入或输出路径为空"));
+        }
+        if (options.kinds == 0) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 pw::i18n::t("至少选择一种敏感信息类型"));
+        }
+        return withContext([&](fz_context* ctx) -> Status {
+            return writeRedacted(ctx, input, output, options, password, report);
+        });
+    }
+
     Status replaceTextAt(const fs::path& input, const fs::path& output, int page, const RectD& rect,
                          const std::string& text, const ReplaceOptions& opts,
                          const std::string& password) override {
@@ -4296,3 +4554,4 @@ std::shared_ptr<IPdfBackend> makeMuPdfBackend(const Config& config) {
 }  // namespace pw
 
 #endif  // PDFWORD_HAVE_MUPDF
+

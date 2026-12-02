@@ -67,6 +67,7 @@
 #include "PageEditorDialog.h"
 #include "PdfViewWidget.h"
 #include "PrintDialog.h"
+#include "RedactDialog.h"
 #include "SecurityDialog.h"
 #include "SplitDialog.h"
 #include "WatermarkDialog.h"
@@ -342,7 +343,7 @@ void MainWindow::createCentral() {
 
     setCentralWidget(central);
 
-    // 底部最下面这一行统一定居：导航按钮和 0% 进度条都靠右，左边留空。
+    // 底部最下面这一行统一定居：导航按钮和任务进度都靠右，左边留空。
     // 这样"上一页/下一页/放大/缩小/页码/百分比"和进度条同排，预览区不再被单独占一行。
     statusBar()->setMinimumHeight(30);
     if (QWidget* nav = viewer_->navBar()) {
@@ -350,12 +351,34 @@ void MainWindow::createCentral() {
         statusBar()->addPermanentWidget(nav);
     }
 
-    progress_ = new QProgressBar(this);
+    // 任务进度：一条 6px 的圆角细条 + 一句文字（"转换中 40%"）。
+    // 关键点是**空闲就整条隐藏**——以前是一个常驻的空槽 + "0%"，占了位置又没信息，
+    // 看着还像界面底部裂了一条缝。进度由 applyJob 汇总整个 JobQueue 得到，见 refreshJobProgress。
+    progressHost_ = new QWidget(this);
+    progressHost_->setObjectName(QStringLiteral("jobProgress"));
+    auto* progressLayout = new QHBoxLayout(progressHost_);
+    progressLayout->setContentsMargins(0, 0, 2, 0);
+    progressLayout->setSpacing(8);
+
+    progress_ = new QProgressBar(progressHost_);
     progress_->setObjectName(QStringLiteral("progressBar"));
     progress_->setRange(0, 100);
     progress_->setValue(0);
-    progress_->setMaximumWidth(240);
-    statusBar()->addPermanentWidget(progress_);
+    progress_->setTextVisible(false);   // 数字交给右边的标签，条里不挤字
+    progress_->setFixedSize(110, 6);
+    progress_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    progressLayout->addWidget(progress_, 0, Qt::AlignVCenter);
+
+    progressText_ = new QLabel(progressHost_);
+    progressText_->setObjectName(QStringLiteral("progressText"));
+    progressText_->setStyleSheet(QStringLiteral("color:#444; font-size:11px;"));
+    progressLayout->addWidget(progressText_, 0, Qt::AlignVCenter);
+
+    progressHost_->setStyleSheet(QStringLiteral(
+        "#progressBar { background:#dadada; border:none; border-radius:3px; }"
+        "#progressBar::chunk { background:#2f6fde; border-radius:3px; }"));
+    progressHost_->hide();
+    statusBar()->addPermanentWidget(progressHost_);
 }
 
 void MainWindow::createFileDock() {
@@ -1198,10 +1221,11 @@ void MainWindow::createMenus() {
     pdfMenu->addAction(TR("加密 / 解密…"), this, &MainWindow::openSecurity);
     pdfMenu->addAction(TR("压缩…"), this, &MainWindow::openCompress);
     pdfMenu->addAction(TR("水印…"), this, &MainWindow::openWatermark);
+    pdfMenu->addAction(TR("红敏脱敏…"), this, &MainWindow::openRedact);
     pdfMenu->addAction(TR("图片转 PDF…"), this, &MainWindow::openImageToPdf);
     pdfMenu->addAction(TR("OCR 文字识别…"), this, &MainWindow::openOcr);
 
-    // ---- 批量：七类 PDF 操作 + 批量转换（Word/文档 ⇄ PDF），各开一个批量窗口 ----
+    // ---- 批量：九类 PDF 操作 + 批量转换（Word/文档 ⇄ PDF），各开一个批量窗口 ----
     auto* batchMenu = menuBar()->addMenu(TR("批量(&B)"));
     batchMenu->setObjectName(QStringLiteral("menuBatch"));
     batchMenu->addAction(TR("批量转换…"), this,
@@ -1219,6 +1243,8 @@ void MainWindow::createMenus() {
                          [this] { openBatch(static_cast<int>(BatchOp::Compress)); });
     batchMenu->addAction(TR("批量水印…"), this,
                          [this] { openBatch(static_cast<int>(BatchOp::Watermark)); });
+    batchMenu->addAction(TR("批量红敏脱敏…"), this,
+                         [this] { openBatch(static_cast<int>(BatchOp::Redact)); });
     batchMenu->addAction(TR("批量 OCR 文字识别…"), this,
                          [this] { openBatch(static_cast<int>(BatchOp::Ocr)); });
 
@@ -2022,12 +2048,101 @@ void MainWindow::startConversion() {
 }
 
 void MainWindow::applyJob(const pw::JobInfo& info) {
-    progress_->setValue(info.progress);
     appendLog(QStringLiteral("[#%1] %2%% %3 — %4")
                   .arg(info.id)
                   .arg(info.progress)
                   .arg(QString::fromStdString(info.message))
                   .arg(QString::fromStdString(info.source.filename().string())));
+    refreshJobProgress();
+}
+
+void MainWindow::refreshJobProgress() {
+    if (progressHost_ == nullptr || jobs_ == nullptr) return;
+
+    const std::vector<pw::JobInfo> snapshot = jobs_->snapshot();
+    int active = 0;
+    int firstActiveId = 0;
+    QStringList runningNames;
+    for (const auto& job : snapshot) {
+        if (job.state != pw::JobState::Pending && job.state != pw::JobState::Running) continue;
+        ++active;
+        if (firstActiveId == 0 || job.id < firstActiveId) firstActiveId = job.id;
+        if (job.state == pw::JobState::Running) {
+            runningNames << QString::fromStdString(job.source.filename().string());
+        }
+    }
+
+    if (active == 0) {
+        finishJobProgress();
+        return;
+    }
+
+    // 队列里留着以前跑完的任务，只有 id >= 本轮起点 的才算进这条进度里
+    if (batchFirstJobId_ == 0) batchFirstJobId_ = firstActiveId;
+
+    int total = 0;
+    int settled = 0;
+    int sum = 0;
+    for (const auto& job : snapshot) {
+        if (job.id < batchFirstJobId_) continue;
+        ++total;
+        const bool finished = job.state == pw::JobState::Done ||
+                              job.state == pw::JobState::Failed ||
+                              job.state == pw::JobState::Cancelled;
+        if (finished) ++settled;
+        sum += finished ? 100 : job.progress;   // 失败/取消也算"这个文件处理完了"
+    }
+
+    const int percent = total > 0 ? sum / total : 0;
+    progress_->setValue(percent);
+    progressText_->setText(TR("转换中 %1%").arg(percent));
+    // 数量放 tooltip：状态栏只有一条 6px 的细条，挤"2/5"反而看不出走到哪了
+    QString tip = TR("共 %1 个文件，已完成 %2 个").arg(total).arg(settled);
+    if (!runningNames.isEmpty()) {
+        tip += QLatin1Char('\n')
+               + TR("正在处理：%1").arg(runningNames.join(QStringLiteral("、")));
+    }
+    progressHost_->setToolTip(tip);
+    progressHost_->show();
+}
+
+void MainWindow::finishJobProgress() {
+    if (progressHost_ == nullptr) return;
+    // 用 isHidden 而不是 isVisible：窗口本身没显示时（冒烟截图前）也要能正确判断
+    if (progressHost_->isHidden() || batchFirstJobId_ == 0) {
+        // 本来就没显示（或不是本轮起来的），直接保持收起
+        batchFirstJobId_ = 0;
+        progressHost_->hide();
+        return;
+    }
+
+    // 收之前先看一眼本轮结果：失败的任务也要如实说，别一律报"完成"
+    int done = 0;
+    int failed = 0;
+    if (jobs_ != nullptr) {
+        for (const auto& job : jobs_->snapshot()) {
+            if (job.id < batchFirstJobId_) continue;
+            if (job.state == pw::JobState::Done) ++done;
+            else if (job.state == pw::JobState::Failed) ++failed;
+        }
+    }
+    const int rounded = failed > 0 ? (done * 100 / qMax(1, done + failed)) : 100;
+    progress_->setValue(rounded);
+    progressText_->setText(failed > 0 ? TR("结束：%1 个成功、%2 个失败").arg(done).arg(failed)
+                                      : TR("转换完成"));
+    batchFirstJobId_ = 0;
+
+    // 停 1.2 秒让人看见"到 100%"，再收起；期间如果又开了新任务就不收（新任务自己会显示）
+    QTimer::singleShot(1200, this, [this] {
+        if (progressHost_ == nullptr || jobs_ == nullptr) return;
+        for (const auto& job : jobs_->snapshot()) {
+            if (job.state == pw::JobState::Pending || job.state == pw::JobState::Running) return;
+        }
+        progressHost_->hide();
+        progress_->setValue(0);
+        progressText_->clear();
+        progressHost_->setToolTip(QString());
+    });
 }
 
 QStringList MainWindow::selectedFiles() const {
@@ -2176,6 +2291,14 @@ void MainWindow::openWatermark() {
     if (source.isEmpty()) return;
     WatermarkDialog dlg(converter_->pdfBackend(), source, this);
     connect(&dlg, &WatermarkDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
+    dlg.exec();
+}
+
+void MainWindow::openRedact() {
+    const QString source = choosePdfSource();
+    if (source.isEmpty()) return;
+    RedactDialog dlg(converter_->pdfBackend(), source, this);
+    connect(&dlg, &RedactDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
     dlg.exec();
 }
 
