@@ -6,7 +6,10 @@
 
 #include "pdfword/pdf_backend.hpp"
 
+class QLabel;
 class QLineEdit;
+class QProgressBar;
+class QPushButton;
 
 // 「元数据…」窗口：读写 trailer /Info 里的标题、作者、主题、关键词。
 class MetadataDialog : public QDialog {
@@ -24,6 +27,8 @@ private slots:
     void saveAs();
 
 private:
+    void setBusy(bool busy);
+
     std::shared_ptr<pw::IPdfBackend> backend_;
     QString source_;
 
@@ -31,4 +36,8 @@ private:
     QLineEdit* author_ = nullptr;
     QLineEdit* subject_ = nullptr;
     QLineEdit* keywords_ = nullptr;
+    QProgressBar* progress_ = nullptr;
+    QLabel* status_ = nullptr;
+    QPushButton* saveBtn_ = nullptr;
+    bool busy_ = false;
 };

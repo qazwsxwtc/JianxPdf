@@ -7,7 +7,10 @@
 #include "pdfword/pdf_backend.hpp"
 
 class QCheckBox;
+class QLabel;
 class QLineEdit;
+class QProgressBar;
+class QPushButton;
 
 // 「加密 / 解密…」窗口：AES-128 加密（可勾权限）与移除打开密码。
 class SecurityDialog : public QDialog {
@@ -25,6 +28,8 @@ private slots:
     void decryptPdf();
 
 private:
+    void setBusy(bool busy);
+
     std::shared_ptr<pw::IPdfBackend> backend_;
     QString source_;
 
@@ -34,4 +39,9 @@ private:
     QCheckBox* allowCopy_ = nullptr;
     QCheckBox* allowModify_ = nullptr;
     QCheckBox* allowAnnotate_ = nullptr;
+    QProgressBar* progress_ = nullptr;
+    QLabel* status_ = nullptr;
+    QPushButton* encryptBtn_ = nullptr;
+    QPushButton* decryptBtn_ = nullptr;
+    bool busy_ = false;
 };

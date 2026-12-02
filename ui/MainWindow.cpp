@@ -65,6 +65,7 @@
 #include "PdfViewWidget.h"
 #include "PrintDialog.h"
 #include "SecurityDialog.h"
+#include "SplitDialog.h"
 #include "WatermarkDialog.h"
 #include "pdfword/page_selection.hpp"
 #include "pdfword/path_util.hpp"
@@ -1896,45 +1897,11 @@ void MainWindow::startConversion() {
         if (files.isEmpty()) return;
     }
 
-    // 选好文件后弹目标格式（不直接在主界面猜"用户想要什么格式"）
-    ConvertDialog dlg(files, this);
-    if (dlg.exec() != QDialog::Accepted) return;
-
-    const QString target = dlg.target();
-    const QString outDir = dlg.outputDir();
-    const QString password = dlg.pdfPassword();
-
-    // 方向不匹配的文件不入队：core 里 toPdf 会直接拒绝"源文件已经是 PDF"，
-    // 界面上提前挡掉，免得日志里一片红。
-    int skipped = 0;
-    for (const auto& f : dlg.files()) {
-        const QString ext = fileExt(f);
-        const bool isPdf = (ext == QStringLiteral("pdf"));
-        if (target == QStringLiteral("pdf") && isPdf) {
-            appendLog(TR("跳过（已经是 PDF）: ") + f);
-            ++skipped;
-            continue;
-        }
-        if (target == QStringLiteral("docx") && !isPdf) {
-            appendLog(TR("跳过（只有 PDF 能转 docx）: ") + f);
-            ++skipped;
-            continue;
-        }
-
-        std::filesystem::path out;
-        if (!outDir.isEmpty()) {
-            const std::filesystem::path src(f.toStdString());
-            const std::string stem = src.stem().string();
-            out = pw::fsPath(outDir.toUtf8().toStdString()) / (stem + "." + target.toStdString());
-        }
-        int id = jobs_->enqueue(pw::fsPath(f.toUtf8().toStdString()), out, target.toStdString(),
-                                password.toStdString());
-        appendLog(TR("任务 #%1 已提交: %2 -> %3").arg(id).arg(f, target));
-    }
-
-    if (skipped > 0) {
-        statusBar()->showMessage(TR("已跳过 %1 个方向不匹配的文件").arg(skipped), 5000);
-    }
+    // 选好文件后弹目标格式（不直接在主界面猜"用户想要什么格式"）。
+    // 提交任务和转换进度都归这个窗口自己管：它把文件交给共享的 JobQueue，
+    // 并在窗口里显示进度；主窗口的日志仍会照常收到每个任务的进度行。
+    ConvertDialog dlg(files, jobs_, this);
+    dlg.exec();
 }
 
 void MainWindow::applyJob(const pw::JobInfo& info) {
@@ -1963,59 +1930,24 @@ QStringList MainWindow::selectedPdfs() const {
 }
 
 void MainWindow::mergePdfs() {
-    // 合并对话框自己负责选文件，所以这里不要求"先在列表里多选"
-    MergeDialog dlg(selectedPdfs(), this);
-    if (dlg.exec() != QDialog::Accepted) return;
-
-    const QStringList files = dlg.files();
-    std::vector<std::filesystem::path> inputs;
-    inputs.reserve(static_cast<std::size_t>(files.size()));
-    for (const auto& f : files) inputs.emplace_back(f.toStdString());
-
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    pw::Status st = converter_->pdfBackend()->merge(inputs, pw::fsPath(dlg.outputPath().toUtf8().toStdString()));
-    QApplication::restoreOverrideCursor();
-
-    if (!st.ok()) {
-        appendLog(TR("合并失败: ") + QString::fromStdString(st.toString()));
-        statusBar()->showMessage(TR("合并失败"), 5000);
-        return;
-    }
-    appendLog(TR("已合并 %1 个 PDF -> %2").arg(files.size()).arg(dlg.outputPath()));
-    statusBar()->showMessage(TR("合并完成: ") + dlg.outputPath(), 5000);
+    // 合并对话框自己负责选文件、跑合并、显示进度和结果
+    MergeDialog dlg(selectedPdfs(), converter_->pdfBackend(), this);
+    connect(&dlg, &MergeDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
+    dlg.exec();
 }
 
 void MainWindow::splitPdf() {
     const QString source = choosePdfSource();
     if (source.isEmpty()) return;
 
-    bool ok = false;
-    const int pagesPerFile = QInputDialog::getInt(this, TR("拆分 PDF"),
-                                                  TR("每个文件包含多少页："), 20, 1, 100000, 1, &ok);
-    if (!ok) return;
-
-    const QString dir = QFileDialog::getExistingDirectory(this, TR("拆分输出目录"),
-                                                          QFileInfo(source).absolutePath());
-    if (dir.isEmpty()) return;
-
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    pw::Status st = converter_->pdfBackend()->split(source.toStdString(), dir.toStdString(), pagesPerFile);
-    QApplication::restoreOverrideCursor();
-
-    if (!st.ok()) {
-        appendLog(TR("拆分失败: ") + QString::fromStdString(st.toString()));
-        statusBar()->showMessage(TR("拆分失败"), 5000);
-        return;
-    }
-    appendLog(TR("已拆分 %1（每 %2 页一个文件）-> %3")
-                  .arg(QFileInfo(source).fileName())
-                  .arg(pagesPerFile)
-                  .arg(dir));
-    statusBar()->showMessage(TR("拆分完成: ") + dir, 5000);
+    // 页数、输出目录、进度都在这个窗口里；主界面只收日志
+    SplitDialog dlg(converter_->pdfBackend(), source, this);
+    connect(&dlg, &SplitDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
+    dlg.exec();
 }
 
 void MainWindow::extractPages() {
-    // 源文件与页码范围都在对话框里选，主界面不再挂输入框
+    // 源文件、页码范围、执行与进度都在对话框里；这里只负责把结果写进主界面日志
     const QString current = viewer_ != nullptr ? viewer_->currentPath() : QString();
     const QStringList selectedPdfList = selectedPdfs();
     QStringList candidates;
@@ -2023,30 +1955,8 @@ void MainWindow::extractPages() {
         if (fileExt(path) == QStringLiteral("pdf")) candidates << path;
     }
     ExtractDialog dlg(converter_->pdfBackend(), candidates, current, this);
-    if (dlg.exec() != QDialog::Accepted) return;
-
-    const QString source = dlg.sourcePath();
-    const std::vector<int> pages = dlg.pages();
-    if (pages.empty()) {
-        appendLog(TR("没有选中任何页"));
-        return;
-    }
-
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    pw::Status st = converter_->pdfBackend()->extract(source.toStdString(),
-                                                      dlg.outputPath().toStdString(), pages);
-    QApplication::restoreOverrideCursor();
-
-    if (!st.ok()) {
-        appendLog(TR("抽取失败: ") + QString::fromStdString(st.toString()));
-        statusBar()->showMessage(TR("抽取失败"), 5000);
-        return;
-    }
-    appendLog(TR("已抽取 %1 页（%2）-> %3")
-                  .arg(pages.size())
-                  .arg(QString::fromStdString(pw::formatPageSpec(pages)))
-                  .arg(dlg.outputPath()));
-    statusBar()->showMessage(TR("抽取完成: ") + dlg.outputPath(), 5000);
+    connect(&dlg, &ExtractDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
+    dlg.exec();
 }
 
 bool MainWindow::promptAddFilesFirst() {

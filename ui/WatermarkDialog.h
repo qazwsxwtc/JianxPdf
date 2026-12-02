@@ -11,6 +11,8 @@ class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
+class QProgressBar;
+class QPushButton;
 class QTabWidget;
 
 // 「水印…」窗口：文字水印 / 图片水印两个页签，共用不透明度。
@@ -31,6 +33,8 @@ private slots:
     void pickImage();
 
 private:
+    void setBusy(bool busy);
+
     std::shared_ptr<pw::IPdfBackend> backend_;
     QString source_;
 
@@ -44,4 +48,9 @@ private:
     QDoubleSpinBox* imageScale_ = nullptr;
     QCheckBox* tile_ = nullptr;
     QLabel* imageHint_ = nullptr;
+
+    QProgressBar* progress_ = nullptr;
+    QLabel* status_ = nullptr;
+    QPushButton* applyBtn_ = nullptr;
+    bool busy_ = false;
 };

@@ -43,6 +43,7 @@
 #include <QFile>
 #include <QMessageBox>
 #include <QTabWidget>
+#include <QTextDocumentFragment>
 #include <QTreeWidget>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -66,6 +67,8 @@
 #include "BatchDialog.h"
 #include "DropListWidget.h"
 #include "ExtractDialog.h"
+#include "DialogCommon.h"
+#include "SplitDialog.h"
 #include "ImageToPdfDialog.h"
 #include "EditDialogs.h"
 #include "OcrDialog.h"
@@ -305,7 +308,7 @@ int main(int argc, char** argv) {
     }
 
     // ---- 三个新对话框：构造 + 关键控件 + 默认值 ----
-    auto merge = std::make_unique<MergeDialog>(samples);
+    auto merge = std::make_unique<MergeDialog>(samples, converter->pdfBackend());
     check(merge->findChild<QListWidget*>(QStringLiteral("mergeList")) != nullptr, TR("合并窗口有文件列表"));
     auto* mergeDrop = merge->findChild<DropListWidget*>(QStringLiteral("mergeList"));
     check(mergeDrop != nullptr && mergeDrop->acceptDrops(), TR("合并窗口的列表接受拖入 PDF"));
@@ -335,6 +338,10 @@ int main(int argc, char** argv) {
 
     auto extract = std::make_unique<ExtractDialog>(converter->pdfBackend(), samples, sample, nullptr);
     check(extract->findChild<QComboBox*>(QStringLiteral("sourceCombo")) != nullptr, TR("抽取窗口有源文件下拉"));
+    check(merge->findChild<QProgressBar*>(QStringLiteral("mergeProgress")) != nullptr,
+          TR("合并窗口有进度条"));
+    check(extract->findChild<QProgressBar*>(QStringLiteral("extractProgress")) != nullptr,
+          TR("抽取窗口有进度条"));
     if (!samples.isEmpty()) check(!extract->outputPath().isEmpty(), TR("抽取默认输出路径非空"));
 
     // 抽取窗口的实时校验：合法范围要算出页数，越界要当场报错。
@@ -370,7 +377,10 @@ int main(int argc, char** argv) {
         const QFileInfo fi(sample);
         convertFiles << (fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral(".docx"));
     }
-    auto convert = std::make_unique<ConvertDialog>(convertFiles);
+    // 真正的转换在下面单独用一条临时队列跑；这里只校验参数与摘要
+    auto convert = std::make_unique<ConvertDialog>(convertFiles, jobs);
+    check(convert->findChild<QProgressBar*>(QStringLiteral("convertProgress")) != nullptr,
+          TR("转换窗口有进度条"));
     auto* format = convert->findChild<QComboBox*>(QStringLiteral("formatCombo"));
     check(format != nullptr && format->count() == 2, TR("目标格式下拉 2 项"));
     auto* summary = convert->findChild<QLabel*>(QStringLiteral("summaryLabel"));
@@ -390,6 +400,46 @@ int main(int argc, char** argv) {
         format->setCurrentIndex(0);
     }
 
+    // 转换窗口：列表能收拖入、有 0–100 进度条；真跑一遍 pdf -> docx，进度要能收到 100%
+    if (!sample.isEmpty()) {
+        const QString convOut = QDir::temp().filePath(QStringLiteral("pdfword-convert-dialog-smoke"));
+        QDir(convOut).removeRecursively();
+        QDir().mkpath(convOut);
+
+        // 单独一条队列：别把这一轮的 Done 任务混进后面"6 个并行任务"的计数里
+        auto convJobs = std::make_shared<pw::JobQueue>(converter);
+        auto dlg = std::make_unique<ConvertDialog>(QStringList{sample}, convJobs);
+        auto* dlgList = dlg->findChild<DropListWidget*>(QStringLiteral("convertFileList"));
+        check(dlgList != nullptr && dlgList->acceptDrops(), TR("转换窗口的列表接受拖入文件"));
+        auto* dlgFmt = dlg->findChild<QComboBox*>(QStringLiteral("formatCombo"));
+        auto* dlgOutDir = dlg->findChild<QLineEdit*>(QStringLiteral("convertOutDir"));
+        auto* dlgStart = dlg->findChild<QPushButton*>(QStringLiteral("convertStartButton"));
+        auto* dlgProgress = dlg->findChild<QProgressBar*>(QStringLiteral("convertProgress"));
+        auto* dlgStatus = dlg->findChild<QLabel*>(QStringLiteral("convertStatus"));
+        check(dlgProgress != nullptr && dlgProgress->minimum() == 0 && dlgProgress->maximum() == 100,
+              TR("转换窗口有 0–100 的进度条"));
+        if (dlgFmt != nullptr && dlgOutDir != nullptr && dlgStart != nullptr &&
+            dlgProgress != nullptr && dlgStatus != nullptr) {
+            dlgFmt->setCurrentIndex(1);   // docx
+            dlgOutDir->setText(convOut);
+            dlgStart->click();
+            // 转换中「开始转换」是禁用的，等到它重新可点就说明这一轮已经收尾
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < 120000 && !dlgStart->isEnabled()) {
+                QApplication::processEvents();
+                QThread::msleep(10);
+            }
+            check(dlgProgress->value() == 100, TR("转换跑完后进度条到 100%"));
+            // 统计行现在是带颜色的富文本，去标签后再比文字
+            const QString plain = QTextDocumentFragment::fromHtml(dlgStatus->text()).toPlainText();
+            check(plain.startsWith(TR("全部完成")), TR("转换结束后给出成功/失败统计"));
+            const QString produced =
+                QDir(convOut).filePath(QFileInfo(sample).completeBaseName() + QStringLiteral(".docx"));
+            check(QFileInfo::exists(produced), TR("转换窗口的产物写到输出目录"));
+        }
+    }
+
     // ---- 页面编辑器 / 五个文档级工具窗口 ----
     std::unique_ptr<PageEditorDialog> editor;
     std::unique_ptr<MetadataDialog> metaDlg;
@@ -405,6 +455,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<FormDialog> formDlg;
     if (!samples.isEmpty()) {
         editor = std::make_unique<PageEditorDialog>(converter->pdfBackend(), sample, nullptr, QString(), nullptr);
+        auto splitDlg = std::make_unique<SplitDialog>(converter->pdfBackend(), sample, nullptr);
         metaDlg = std::make_unique<MetadataDialog>(converter->pdfBackend(), sample, nullptr);
         secDlg = std::make_unique<SecurityDialog>(converter->pdfBackend(), sample, nullptr);
         cmpDlg = std::make_unique<CompressDialog>(converter->pdfBackend(), sample, nullptr);
@@ -421,6 +472,29 @@ int main(int argc, char** argv) {
             std::make_unique<ReplaceImageDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
         formDlg = std::make_unique<FormDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
         check(editor != nullptr, TR("页面编辑器构造成功"));
+        // PDF 工具菜单下的每个窗口都要有进度条，避免以后新加窗口漏掉
+        struct ProgCase { QWidget* dlg; const char* name; const char* label; };
+        const ProgCase progCases[] = {
+            {editor.get(), "pageEditorProgress", "页面编辑"},
+            {splitDlg.get(), "splitProgress", "拆分"},
+            {metaDlg.get(), "metadataProgress", "元数据"},
+            {secDlg.get(), "securityProgress", "加解密"},
+            {cmpDlg.get(), "compressProgress", "压缩"},
+            {wmDlg.get(), "watermarkProgress", "水印"},
+            {imgDlg.get(), "imageToPdfProgress", "图片转 PDF"},
+            {ocrDlg.get(), "ocrProgress", "OCR"},
+        };
+        for (const auto& c : progCases) {
+            check(c.dlg->findChild<QProgressBar*>(QString::fromLatin1(c.name)) != nullptr,
+                  TR("%1窗口有进度条").arg(QString::fromUtf8(c.label)));
+        }
+        // 统计行必须整行加粗，且三种结果各用蓝/红/绿
+        const QString fancy = resultSummaryHtml(2, 1, 3);
+        check(fancy.startsWith(QStringLiteral("<b>")) && fancy.endsWith(QStringLiteral("</b>")) &&
+                  fancy.contains(QStringLiteral("#1565C0")) &&
+                  fancy.contains(QStringLiteral("#C62828")) &&
+                  fancy.contains(QStringLiteral("#2E7D32")),
+              TR("结果统计行整行加粗并按蓝/红/绿分色"));
         check(metaDlg->findChild<QLineEdit*>(QStringLiteral("metaTitle")) != nullptr, TR("元数据窗口有标题输入框"));
         check(secDlg->findChild<QLineEdit*>(QStringLiteral("userPassword")) != nullptr, TR("加解密窗口有打开密码输入框"));
         check(cmpDlg->findChild<QLabel*>() != nullptr, TR("压缩窗口显示源文件大小"));
@@ -1349,7 +1423,8 @@ int main(int argc, char** argv) {
                     const QString status =
                         dlg.findChild<QLabel*>(QStringLiteral("batchStatus"))->text();
                     std::printf("batch status: %s\n", status.toUtf8().constData());
-                    return status;
+                    // 现在的汇总行是带颜色富文本，比较前去掉标签
+                    return QTextDocumentFragment::fromHtml(status).toPlainText();
                 };
                 const QString allOk = TR("全部完成：成功 %1，失败 %2，跳过 %3").arg(3).arg(0).arg(0);
 

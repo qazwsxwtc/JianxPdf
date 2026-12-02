@@ -29,6 +29,8 @@
 #include <pdfword/page_selection.hpp>
 
 #include "DialogCommon.h"
+
+#include "DialogCommon.h"
 #include "DropListWidget.h"
 #include "pdfword/path_util.hpp"
 
@@ -782,13 +784,15 @@ void BatchDialog::onFileFinished(int state, const QString& detail) {
     progress_->setValue(finished_);
 
     if (finished_ < total_) {
-        statusLabel_->setText(TR("处理中… %1/%2").arg(finished_).arg(total_));
+        statusLabel_->setText(QStringLiteral("<b>%1</b>").arg(TR("处理中… %1/%2").arg(finished_).arg(total_)));
         return;
     }
     setBusy(false);
-    const QString summary = cancel_.load()
-                                ? TR("已取消：成功 %1，失败 %2，跳过 %3")
-                                : TR("全部完成：成功 %1，失败 %2，跳过 %3");
-    statusLabel_->setText(summary.arg(okCount_).arg(failCount_).arg(skipCount_));
-    emit logMessage(TR("批量%1结束：%2").arg(opName(op_)).arg(statusLabel_->text()));
+    const QString prefix = cancel_.load() ? TR("已取消：") : QString();
+    statusLabel_->setText(resultSummaryHtml(okCount_, failCount_, skipCount_, prefix));
+    emit logMessage(TR("批量%1结束：成功 %2，失败 %3，跳过 %4")
+                        .arg(opName(op_))
+                        .arg(okCount_)
+                        .arg(failCount_)
+                        .arg(skipCount_));
 }

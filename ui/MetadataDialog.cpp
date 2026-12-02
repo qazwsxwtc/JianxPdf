@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -43,11 +44,21 @@ MetadataDialog::MetadataDialog(std::shared_ptr<pw::IPdfBackend> backend, const Q
 
     auto* row = new QHBoxLayout();
     auto* loadBtn = new QPushButton(TR("读取当前"), this);
-    auto* saveBtn = new QPushButton(TR("写入并另存为…"), this);
+    saveBtn_ = new QPushButton(TR("写入并另存为…"), this);
     row->addWidget(loadBtn);
-    row->addWidget(saveBtn);
+    row->addWidget(saveBtn_);
     row->addStretch(1);
     root->addLayout(row);
+
+    progress_ = new QProgressBar(this);
+    progress_->setObjectName(QStringLiteral("metadataProgress"));
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    root->addWidget(progress_);
+
+    status_ = new QLabel(TR("就绪"), this);
+    status_->setObjectName(QStringLiteral("metadataStatus"));
+    root->addWidget(status_);
     root->addStretch(1);
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -56,10 +67,19 @@ MetadataDialog::MetadataDialog(std::shared_ptr<pw::IPdfBackend> backend, const Q
     root->addWidget(box);
 
     connect(loadBtn, &QPushButton::clicked, this, &MetadataDialog::loadFromFile);
-    connect(saveBtn, &QPushButton::clicked, this, &MetadataDialog::saveAs);
+    connect(saveBtn_, &QPushButton::clicked, this, &MetadataDialog::saveAs);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     loadFromFile();
+}
+
+void MetadataDialog::setBusy(bool busy) {
+    busy_ = busy;
+    title_->setEnabled(!busy);
+    author_->setEnabled(!busy);
+    subject_->setEnabled(!busy);
+    keywords_->setEnabled(!busy);
+    saveBtn_->setEnabled(!busy);
 }
 
 void MetadataDialog::loadFromFile() {
@@ -75,6 +95,7 @@ void MetadataDialog::loadFromFile() {
 }
 
 void MetadataDialog::saveAs() {
+    if (busy_) return;
     const QString out = QFileDialog::getSaveFileName(this, TR("元数据输出"),
                                                      suggestPdfOutput(source_, TR("_元数据")),
                                                      QStringLiteral("PDF (*.pdf)"));
@@ -86,11 +107,23 @@ void MetadataDialog::saveAs() {
     meta.subject = subject_->text().toStdString();
     meta.keywords = keywords_->text().toStdString();
 
-    const pw::Status st = backend_->setMetadata(pw::fsPath(source_.toUtf8().toStdString()),
-                                                pw::fsPath(out.toUtf8().toStdString()), meta);
-    if (!st.ok()) {
-        QMessageBox::warning(this, TR("写入失败"), QString::fromStdString(st.toString()));
-        return;
-    }
-    emit logMessage(TR("元数据已写入 -> ") + out);
+    auto backend = backend_;
+    const auto srcPath = pw::fsPath(source_.toUtf8().toStdString());
+    const auto outPath = pw::fsPath(out.toUtf8().toStdString());
+
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("写入元数据中…"),
+        [backend, srcPath, outPath, meta] { return backend->setMetadata(srcPath, outPath, meta); },
+        [this, out](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("写入失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("元数据写入失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("元数据已写入 -> ") + out);
+        });
 }

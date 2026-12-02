@@ -12,6 +12,8 @@ class QListWidget;
 class QSpinBox;
 class QDoubleSpinBox;
 class QLineEdit;
+class QProgressBar;
+class QPushButton;
 
 // 页面编辑器：界面上这张"输出页列表"就是后端 assemble() 的入参。
 // 删除 = 从列表移除，重排 = 在列表里挪位置，旋转/裁剪 = 给该条打标记，
@@ -47,6 +49,7 @@ private:
     void refreshSummary();
     QString describe(const pw::PageRef& ref, int index) const;
     QString suggestOutput() const;
+    void setBusy(bool busy);
 
     std::shared_ptr<pw::IPdfBackend> backend_;
     QString source_;
@@ -63,4 +66,8 @@ private:
     QDoubleSpinBox* cropTop_ = nullptr;
     QSpinBox* blankCount_ = nullptr;
     QLineEdit* rotateCustom_ = nullptr;
+    QProgressBar* progress_ = nullptr;
+    QLabel* status_ = nullptr;
+    QPushButton* saveBtn_ = nullptr;
+    bool busy_ = false;
 };

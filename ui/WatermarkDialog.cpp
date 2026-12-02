@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSizePolicy>
 #include <QTabWidget>
@@ -112,12 +113,23 @@ WatermarkDialog::WatermarkDialog(std::shared_ptr<pw::IPdfBackend> backend, const
     opacityRow->addWidget(opacity_);
     opacityRow->addStretch(1);
     root->addLayout(opacityRow);
+
+    progress_ = new QProgressBar(this);
+    progress_->setObjectName(QStringLiteral("watermarkProgress"));
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    root->addWidget(progress_);
+
+    status_ = new QLabel(TR("就绪"), this);
+    status_->setObjectName(QStringLiteral("watermarkStatus"));
+    root->addWidget(status_);
     root->addStretch(1);
 
     auto* btnRow = new QHBoxLayout();
-    auto* btn = new QPushButton(TR("加水印并另存为…"), this);
+    applyBtn_ = new QPushButton(TR("加水印并另存为…"), this);
+    applyBtn_->setObjectName(QStringLiteral("watermarkApplyButton"));
     btnRow->addStretch(1);
-    btnRow->addWidget(btn);
+    btnRow->addWidget(applyBtn_);
     root->addLayout(btnRow);
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -125,8 +137,15 @@ WatermarkDialog::WatermarkDialog(std::shared_ptr<pw::IPdfBackend> backend, const
     root->addWidget(box);
 
     connect(browseBtn, &QPushButton::clicked, this, &WatermarkDialog::pickImage);
-    connect(btn, &QPushButton::clicked, this, &WatermarkDialog::addWatermark);
+    connect(applyBtn_, &QPushButton::clicked, this, &WatermarkDialog::addWatermark);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+void WatermarkDialog::setBusy(bool busy) {
+    busy_ = busy;
+    tabs_->setEnabled(!busy);
+    opacity_->setEnabled(!busy);
+    applyBtn_->setEnabled(!busy);
 }
 
 void WatermarkDialog::pickImage() {
@@ -142,9 +161,12 @@ void WatermarkDialog::pickImage() {
 }
 
 void WatermarkDialog::addWatermark() {
+    if (busy_) return;
     const bool imageMode = (tabs_->currentIndex() == 1);
+    auto backend = backend_;
+    const auto srcPath = pw::fsPath(source_.toUtf8().toStdString());
+    const float opacity = static_cast<float>(opacity_->value());
 
-    QString out;
     if (imageMode) {
         const QString imagePath = imagePath_->text().trimmed();
         if (imagePath.isEmpty()) {
@@ -157,27 +179,35 @@ void WatermarkDialog::addWatermark() {
                                  TR("找不到这张图片：\n%1").arg(imagePath));
             return;
         }
-        out = QFileDialog::getSaveFileName(this, TR("图片水印输出"),
-                                           suggestPdfOutput(source_, TR("_水印")),
-                                           QStringLiteral("PDF (*.pdf)"));
+        const QString out = QFileDialog::getSaveFileName(this, TR("图片水印输出"),
+                                                         suggestPdfOutput(source_, TR("_水印")),
+                                                         QStringLiteral("PDF (*.pdf)"));
         if (out.isEmpty()) return;
 
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const pw::Status st = backend_->imageWatermark(
-            pw::fsPath(source_.toUtf8().toStdString()), pw::fsPath(out.toUtf8().toStdString()),
-            pw::fsPath(imagePath.toUtf8().toStdString()),
-            static_cast<float>(opacity_->value()), static_cast<float>(imageScale_->value()),
-            tile_->isChecked());
-        QApplication::restoreOverrideCursor();
+        const auto outPath = pw::fsPath(out.toUtf8().toStdString());
+        const auto imgPath = pw::fsPath(imagePath.toUtf8().toStdString());
+        const float scale = static_cast<float>(imageScale_->value());
+        const bool tile = tile_->isChecked();
 
-        if (!st.ok()) {
-            QMessageBox::warning(this, TR("加水印失败"),
-                                 QString::fromStdString(st.toString()));
-            return;
-        }
-        emit logMessage(TR("已加图片水印%1 -> %2")
-                            .arg(tile_->isChecked() ? TR("（平铺）") : QString())
-                            .arg(out));
+        setBusy(true);
+        runWithProgress(
+            this, progress_, status_, TR("加水印中…"),
+            [backend, srcPath, outPath, imgPath, opacity, scale, tile] {
+                return backend->imageWatermark(srcPath, outPath, imgPath, opacity, scale, tile);
+            },
+            [this, out, tile](const pw::Status& st) {
+                setBusy(false);
+                if (!st.ok()) {
+                    status_->setText(resultSummaryHtml(0, 1, 0));
+                    QMessageBox::warning(this, TR("加水印失败"), QString::fromStdString(st.toString()));
+                    emit logMessage(TR("加水印失败: ") + QString::fromStdString(st.toString()));
+                    return;
+                }
+                status_->setText(resultSummaryHtml(1, 0, 0));
+                emit logMessage(TR("已加图片水印%1 -> %2")
+                                    .arg(tile ? TR("（平铺）") : QString())
+                                    .arg(out));
+            });
         return;
     }
 
@@ -186,23 +216,31 @@ void WatermarkDialog::addWatermark() {
         QMessageBox::information(this, TR("需要文字"), TR("先填要打的水印文字"));
         return;
     }
-    out = QFileDialog::getSaveFileName(this, TR("水印输出"),
-                                       suggestPdfOutput(source_, TR("_水印")),
-                                       QStringLiteral("PDF (*.pdf)"));
+    const QString out = QFileDialog::getSaveFileName(this, TR("水印输出"),
+                                                     suggestPdfOutput(source_, TR("_水印")),
+                                                     QStringLiteral("PDF (*.pdf)"));
     if (out.isEmpty()) return;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const pw::Status st = backend_->watermark(
-        pw::fsPath(source_.toUtf8().toStdString()), pw::fsPath(out.toUtf8().toStdString()),
-        text.toStdString(), static_cast<float>(opacity_->value()),
-        position_->currentData().toString().toStdString());
-    QApplication::restoreOverrideCursor();
+    const auto outPath = pw::fsPath(out.toUtf8().toStdString());
+    const std::string wmText = text.toStdString();
+    const std::string position = position_->currentData().toString().toStdString();
+    const QString positionText = position_->currentText();
 
-    if (!st.ok()) {
-        QMessageBox::warning(this, TR("加水印失败"), QString::fromStdString(st.toString()));
-        return;
-    }
-    emit logMessage(TR("已加水印（%1） -> %2")
-                        .arg(position_->currentText())
-                        .arg(out));
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("加水印中…"),
+        [backend, srcPath, outPath, wmText, opacity, position] {
+            return backend->watermark(srcPath, outPath, wmText, opacity, position);
+        },
+        [this, out, positionText](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("加水印失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("加水印失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("已加水印（%1） -> %2").arg(positionText).arg(out));
+        });
 }

@@ -8,9 +8,12 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "DialogCommon.h"
 #include "pdfword/page_selection.hpp"
 
 #include <filesystem>
@@ -67,8 +70,26 @@ ExtractDialog::ExtractDialog(std::shared_ptr<pw::IPdfBackend> backend, const QSt
 
     root->addStretch(1);
 
-    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    box->button(QDialogButtonBox::Ok)->setText(TR("抽取"));
+    progress_ = new QProgressBar(this);
+    progress_->setObjectName(QStringLiteral("extractProgress"));
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    root->addWidget(progress_);
+
+    status_ = new QLabel(TR("就绪"), this);
+    status_->setObjectName(QStringLiteral("extractStatus"));
+    root->addWidget(status_);
+
+    auto* actionRow = new QHBoxLayout();
+    extractBtn_ = new QPushButton(TR("抽取"), this);
+    extractBtn_->setObjectName(QStringLiteral("extractStartButton"));
+    extractBtn_->setDefault(true);
+    actionRow->addStretch(1);
+    actionRow->addWidget(extractBtn_);
+    root->addLayout(actionRow);
+
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    box->button(QDialogButtonBox::Close)->setText(TR("关闭"));
     root->addWidget(box);
 
     connect(browseSrc, &QPushButton::clicked, this, &ExtractDialog::browseSource);
@@ -79,17 +100,7 @@ ExtractDialog::ExtractDialog(std::shared_ptr<pw::IPdfBackend> backend, const QSt
         output_->setText(suggestOutput());
         reloadPageCount();
     });
-    connect(box, &QDialogButtonBox::accepted, this, [this] {
-        if (!specValid_) {
-            hint_->setText(TR("页码范围无效，先改对再抽取"));
-            return;
-        }
-        if (output_->text().trimmed().isEmpty()) {
-            hint_->setText(TR("请先指定输出文件"));
-            return;
-        }
-        accept();
-    });
+    connect(extractBtn_, &QPushButton::clicked, this, &ExtractDialog::startExtract);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     output_->setText(suggestOutput());
@@ -177,6 +188,56 @@ QString ExtractDialog::suggestOutput() const {
     if (path.isEmpty()) return QString();
     const QFileInfo fi(path);
     return fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + TR("_抽页.pdf");
+}
+
+void ExtractDialog::setBusy(bool busy) {
+    busy_ = busy;
+    source_->setEnabled(!busy);
+    spec_->setEnabled(!busy);
+    output_->setEnabled(!busy);
+    extractBtn_->setEnabled(!busy);
+}
+
+void ExtractDialog::startExtract() {
+    if (busy_) return;
+    if (!specValid_) {
+        hint_->setText(TR("页码范围无效，先改对再抽取"));
+        return;
+    }
+    if (output_->text().trimmed().isEmpty()) {
+        hint_->setText(TR("请先指定输出文件"));
+        return;
+    }
+    if (backend_ == nullptr) {
+        QMessageBox::warning(this, TR("抽取失败"), TR("PDF 后端不可用"));
+        return;
+    }
+
+    const QString src = sourcePath();
+    const QString out = outputPath();
+    const std::vector<int> picked = pages_;
+    auto backend = backend_;
+    const auto srcPath = pw::fsPath(src.toUtf8().toStdString());
+    const auto outPath = pw::fsPath(out.toUtf8().toStdString());
+
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("抽取中…"),
+        [backend, srcPath, outPath, picked] { return backend->extract(srcPath, outPath, picked); },
+        [this, picked, out](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("抽取失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("抽取失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("已抽取 %1 页（%2）-> %3")
+                                .arg(picked.size())
+                                .arg(QString::fromStdString(pw::formatPageSpec(picked)))
+                                .arg(out));
+        });
 }
 
 QString ExtractDialog::sourcePath() const {

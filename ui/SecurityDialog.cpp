@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -65,24 +66,49 @@ SecurityDialog::SecurityDialog(std::shared_ptr<pw::IPdfBackend> backend, const Q
     root->addLayout(form);
 
     auto* row = new QHBoxLayout();
-    auto* encryptBtn = new QPushButton(TR("加密另存为…"), this);
-    auto* decryptBtn = new QPushButton(TR("解密另存为…"), this);
-    row->addWidget(encryptBtn);
-    row->addWidget(decryptBtn);
+    encryptBtn_ = new QPushButton(TR("加密另存为…"), this);
+    decryptBtn_ = new QPushButton(TR("解密另存为…"), this);
+    encryptBtn_->setObjectName(QStringLiteral("encryptButton"));
+    decryptBtn_->setObjectName(QStringLiteral("decryptButton"));
+    row->addWidget(encryptBtn_);
+    row->addWidget(decryptBtn_);
     row->addStretch(1);
     root->addLayout(row);
+
+    progress_ = new QProgressBar(this);
+    progress_->setObjectName(QStringLiteral("securityProgress"));
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    root->addWidget(progress_);
+
+    status_ = new QLabel(TR("就绪"), this);
+    status_->setObjectName(QStringLiteral("securityStatus"));
+    root->addWidget(status_);
     root->addStretch(1);
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Close, this);
     box->button(QDialogButtonBox::Close)->setText(TR("关闭"));
     root->addWidget(box);
 
-    connect(encryptBtn, &QPushButton::clicked, this, &SecurityDialog::encryptPdf);
-    connect(decryptBtn, &QPushButton::clicked, this, &SecurityDialog::decryptPdf);
+    connect(encryptBtn_, &QPushButton::clicked, this, &SecurityDialog::encryptPdf);
+    connect(decryptBtn_, &QPushButton::clicked, this, &SecurityDialog::decryptPdf);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }
 
+void SecurityDialog::setBusy(bool busy) {
+    busy_ = busy;
+    userPassword_->setEnabled(!busy);
+    ownerPassword_->setEnabled(!busy);
+    allowPrint_->setEnabled(!busy);
+    allowCopy_->setEnabled(!busy);
+    allowModify_->setEnabled(!busy);
+    allowAnnotate_->setEnabled(!busy);
+    encryptBtn_->setEnabled(!busy);
+    decryptBtn_->setEnabled(!busy);
+}
+
 void SecurityDialog::encryptPdf() {
+    if (busy_) return;
     const QString user = userPassword_->text();
     if (user.isEmpty() && ownerPassword_->text().isEmpty()) {
         QMessageBox::information(this, TR("需要密码"),
@@ -103,18 +129,33 @@ void SecurityDialog::encryptPdf() {
     if (allowPrint_->isChecked()) perms |= (1 << 11);
     if (allowModify_->isChecked()) perms |= (1 << 8) | (1 << 10);
 
-    const pw::Status st =
-        backend_->encrypt(pw::fsPath(source_.toUtf8().toStdString()),
-                          pw::fsPath(out.toUtf8().toStdString()), user.toStdString(),
-                          ownerPassword_->text().toStdString(), perms);
-    if (!st.ok()) {
-        QMessageBox::warning(this, TR("加密失败"), QString::fromStdString(st.toString()));
-        return;
-    }
-    emit logMessage(TR("已加密（AES-128）-> ") + out);
+    auto backend = backend_;
+    const auto srcPath = pw::fsPath(source_.toUtf8().toStdString());
+    const auto outPath = pw::fsPath(out.toUtf8().toStdString());
+    const std::string userPwd = user.toStdString();
+    const std::string ownerPwd = ownerPassword_->text().toStdString();
+
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("加密中…"),
+        [backend, srcPath, outPath, userPwd, ownerPwd, perms] {
+            return backend->encrypt(srcPath, outPath, userPwd, ownerPwd, perms);
+        },
+        [this, out](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("加密失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("加密失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("已加密（AES-128）-> ") + out);
+        });
 }
 
 void SecurityDialog::decryptPdf() {
+    if (busy_) return;
     // 解密要读源文件，密码直接取窗口里的"打开密码"字段
     const QString pwd = userPassword_->text();
     if (pwd.isEmpty()) {
@@ -127,12 +168,24 @@ void SecurityDialog::decryptPdf() {
                                                      QStringLiteral("PDF (*.pdf)"));
     if (out.isEmpty()) return;
 
-    const pw::Status st = backend_->decrypt(pw::fsPath(source_.toUtf8().toStdString()),
-                                            pw::fsPath(out.toUtf8().toStdString()),
-                                            pwd.toStdString());
-    if (!st.ok()) {
-        QMessageBox::warning(this, TR("解密失败"), QString::fromStdString(st.toString()));
-        return;
-    }
-    emit logMessage(TR("已解密 -> ") + out);
+    auto backend = backend_;
+    const auto srcPath = pw::fsPath(source_.toUtf8().toStdString());
+    const auto outPath = pw::fsPath(out.toUtf8().toStdString());
+    const std::string openPwd = pwd.toStdString();
+
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("解密中…"),
+        [backend, srcPath, outPath, openPwd] { return backend->decrypt(srcPath, outPath, openPwd); },
+        [this, out](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("解密失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("解密失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("已解密 -> ") + out);
+        });
 }

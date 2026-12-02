@@ -15,9 +15,11 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "DialogCommon.h"
 #include "DropListWidget.h"
 #include "pdfword/path_util.hpp"
 
@@ -41,21 +43,35 @@ ImageToPdfDialog::ImageToPdfDialog(std::shared_ptr<pw::IPdfBackend> backend, con
     connect(dropList, &DropListWidget::filesDropped, this,
             [this](const QStringList& paths) { addImagePaths(paths); });
 
-    auto* row = new QHBoxLayout();
-    auto* addBtn = new QPushButton(TR("添加图片…"), this);
-    auto* delBtn = new QPushButton(TR("移除选中"), this);
-    fitA4_ = new QCheckBox(TR("等比缩放放进 A4"), this);
+    auto* rowWidget = new QWidget(this);
+    auto* row = new QHBoxLayout(rowWidget);
+    row->setContentsMargins(0, 0, 0, 0);
+    auto* addBtn = new QPushButton(TR("添加图片…"), rowWidget);
+    auto* delBtn = new QPushButton(TR("移除选中"), rowWidget);
+    fitA4_ = new QCheckBox(TR("等比缩放放进 A4"), rowWidget);
     fitA4_->setObjectName(QStringLiteral("fitA4"));
     row->addWidget(addBtn);
     row->addWidget(delBtn);
     row->addWidget(fitA4_);
     row->addStretch(1);
-    root->addLayout(row);
+    root->addWidget(rowWidget);
+    listButtons_ = rowWidget;
+
+    progress_ = new QProgressBar(this);
+    progress_->setObjectName(QStringLiteral("imageToPdfProgress"));
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    root->addWidget(progress_);
+
+    status_ = new QLabel(TR("就绪"), this);
+    status_->setObjectName(QStringLiteral("imageToPdfStatus"));
+    root->addWidget(status_);
 
     auto* genRow = new QHBoxLayout();
-    auto* genBtn = new QPushButton(TR("生成 PDF…"), this);
+    genBtn_ = new QPushButton(TR("生成 PDF…"), this);
+    genBtn_->setObjectName(QStringLiteral("imageToPdfButton"));
     genRow->addStretch(1);
-    genRow->addWidget(genBtn);
+    genRow->addWidget(genBtn_);
     root->addLayout(genRow);
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -64,8 +80,15 @@ ImageToPdfDialog::ImageToPdfDialog(std::shared_ptr<pw::IPdfBackend> backend, con
 
     connect(addBtn, &QPushButton::clicked, this, &ImageToPdfDialog::addImages);
     connect(delBtn, &QPushButton::clicked, this, &ImageToPdfDialog::removeImages);
-    connect(genBtn, &QPushButton::clicked, this, &ImageToPdfDialog::imagesToPdf);
+    connect(genBtn_, &QPushButton::clicked, this, &ImageToPdfDialog::imagesToPdf);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+void ImageToPdfDialog::setBusy(bool busy) {
+    busy_ = busy;
+    imageList_->setEnabled(!busy);
+    listButtons_->setEnabled(!busy);
+    genBtn_->setEnabled(!busy);
 }
 
 void ImageToPdfDialog::addImagePaths(const QStringList& paths) {
@@ -96,6 +119,7 @@ void ImageToPdfDialog::removeImages() {
 }
 
 void ImageToPdfDialog::imagesToPdf() {
+    if (busy_) return;
     if (imageList_->count() == 0) {
         QMessageBox::information(this, TR("没有图片"), TR("先添加至少一张图片"));
         return;
@@ -114,13 +138,23 @@ void ImageToPdfDialog::imagesToPdf() {
         images.push_back(page);
     }
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const pw::Status st = backend_->imagesToPdf(images, pw::fsPath(out.toUtf8().toStdString()));
-    QApplication::restoreOverrideCursor();
+    auto backend = backend_;
+    const auto outPath = pw::fsPath(out.toUtf8().toStdString());
+    const int count = static_cast<int>(images.size());
 
-    if (!st.ok()) {
-        QMessageBox::warning(this, TR("生成失败"), QString::fromStdString(st.toString()));
-        return;
-    }
-    emit logMessage(TR("图片转 PDF 完成：%1 张 -> %2").arg(images.size()).arg(out));
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("生成 PDF 中…"),
+        [backend, images, outPath] { return backend->imagesToPdf(images, outPath); },
+        [this, out, count](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("生成失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("图片转 PDF 失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("图片转 PDF 完成：%1 张 -> %2").arg(count).arg(out));
+        });
 }

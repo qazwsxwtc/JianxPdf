@@ -16,6 +16,8 @@ set(PDFWORD_UI_SOURCES
     ConvertDialog.h
     MergeDialog.cpp
     MergeDialog.h
+    SplitDialog.cpp
+    SplitDialog.h
     ExtractDialog.cpp
     ExtractDialog.h
     MetadataDialog.cpp

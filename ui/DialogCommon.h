@@ -1,7 +1,17 @@
 #pragma once
 
+#include <functional>
+
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QLabel>
+#include <QObject>
+#include <QProgressBar>
 #include <QString>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include "I18nUi.h"
+#include "pdfword/result.hpp"
 
 // 五个文档级工具窗口共用的"默认输出名"规则：<源目录>/<源主名><后缀>.pdf
 // 放在头里 inline，避免每个对话框各写一份。
@@ -9,4 +19,49 @@ inline QString suggestPdfOutput(const QString& source, const QString& suffix) {
     const QFileInfo fi(source);
     if (fi.absolutePath().isEmpty()) return QString();
     return fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + suffix + QStringLiteral(".pdf");
+}
+
+// 结果统计行的统一配色：整行加粗，成功蓝、失败红、跳过绿。
+// 各工具窗口的"全部完成：…"都走这一个函数，颜色和措辞不会再各写一套。
+inline QString resultSummaryHtml(int ok, int fail, int skip,
+                                 const QString& prefix = QString()) {
+    QString html = QStringLiteral(
+        "<b>%1<span style=\"color:#1565C0;\">%2</span>%3"
+        "<span style=\"color:#C62828;\">%4</span>%5"
+        "<span style=\"color:#2E7D32;\">%6</span></b>");
+    html = html.arg(prefix.isEmpty() ? TR("全部完成：") : prefix)
+               .arg(TR("成功 %1").arg(ok))
+               .arg(TR("，"))
+               .arg(TR("失败 %1").arg(fail))
+               .arg(TR("，"))
+               .arg(TR("跳过 %1").arg(skip));
+    return html;
+}
+
+// 在后台线程跑一次耗时操作，同时把窗口里的进度条切到"忙碌"动画（0,0）。
+// 结束回调在 GUI 线程里执行，带回 core 的 Status；调用方自己把结果写进彩色统计行。
+// 注意：任务没跑完时窗口被销毁也不会崩——watcher 挂在 owner 上，连接随窗口一起断，
+// 后台任务持有自己的 backend shared_ptr，跑完就结束。
+inline void runWithProgress(QObject* owner, QProgressBar* bar, QLabel* status,
+                            const QString& runningText, std::function<pw::Status()> task,
+                            std::function<void(const pw::Status&)> finished) {
+    if (bar != nullptr) {
+        bar->setRange(0, 0);   // 0,0 = 不确定进度，进度条自己来回跑
+        bar->setValue(0);
+    }
+    if (status != nullptr) status->setText(QStringLiteral("<b>%1</b>").arg(runningText));
+
+    auto* watcher = new QFutureWatcher<pw::Status>(owner);
+    QObject::connect(watcher, &QFutureWatcher<pw::Status>::finished, owner,
+                     [watcher, bar, finished]() {
+                         const pw::Status st = watcher->result();
+                         watcher->deleteLater();
+                         if (bar != nullptr) {
+                             bar->setRange(0, 100);
+                             // 失败时不留一个满格进度条误导人
+                             bar->setValue(st.ok() ? 100 : 0);
+                         }
+                         if (finished) finished(st);
+                     });
+    watcher->setFuture(QtConcurrent::run(std::move(task)));
 }

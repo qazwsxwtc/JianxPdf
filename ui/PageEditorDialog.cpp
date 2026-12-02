@@ -18,10 +18,12 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+#include "DialogCommon.h"
 #include "pdfword/page_selection.hpp"
 
 namespace fs = std::filesystem;
@@ -153,12 +155,23 @@ PageEditorDialog::PageEditorDialog(std::shared_ptr<pw::IPdfBackend> backend, con
 
     right->addStretch(1);
 
+    progress_ = new QProgressBar(this);
+    progress_->setObjectName(QStringLiteral("pageEditorProgress"));
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    right->addWidget(progress_);
+
+    status_ = new QLabel(TR("就绪"), this);
+    status_->setObjectName(QStringLiteral("pageEditorStatus"));
+    right->addWidget(status_);
+
     auto* closeBtn = new QPushButton(TR("关闭"), this);
-    auto* saveBtn = new QPushButton(TR("另存为…"), this);
-    saveBtn->setDefault(true);
+    saveBtn_ = new QPushButton(TR("另存为…"), this);
+    saveBtn_->setObjectName(QStringLiteral("pageEditorSaveButton"));
+    saveBtn_->setDefault(true);
     auto* bottomRow = new QHBoxLayout();
     bottomRow->addWidget(closeBtn);
-    bottomRow->addWidget(saveBtn);
+    bottomRow->addWidget(saveBtn_);
     right->addLayout(bottomRow);
     root->addLayout(right);
 
@@ -178,7 +191,7 @@ PageEditorDialog::PageEditorDialog(std::shared_ptr<pw::IPdfBackend> backend, con
     });
     connect(blankBtn, &QPushButton::clicked, this, &PageEditorDialog::insertBlank);
     connect(insertPdfBtn, &QPushButton::clicked, this, &PageEditorDialog::insertOtherPdf);
-    connect(saveBtn, &QPushButton::clicked, this, &PageEditorDialog::saveAs);
+    connect(saveBtn_, &QPushButton::clicked, this, &PageEditorDialog::saveAs);
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::reject);
 
     rebuildList();
@@ -385,7 +398,14 @@ QString PageEditorDialog::suggestOutput() const {
     return fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + TR("_编辑.pdf");
 }
 
+void PageEditorDialog::setBusy(bool busy) {
+    busy_ = busy;
+    list_->setEnabled(!busy);
+    saveBtn_->setEnabled(!busy);
+}
+
 void PageEditorDialog::saveAs() {
+    if (busy_) return;
     if (pages_.empty()) {
         QMessageBox::warning(this, TR("没有页面"), TR("输出至少需要一页"));
         return;
@@ -394,15 +414,26 @@ void PageEditorDialog::saveAs() {
                                                      suggestOutput(), QStringLiteral("PDF (*.pdf)"));
     if (out.isEmpty()) return;
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const pw::Status st = backend_->assemble(pages_, fs::path(out.toStdString()), password_.toStdString());
-    QApplication::restoreOverrideCursor();
+    auto backend = backend_;
+    const std::vector<pw::PageRef> pages = pages_;
+    const auto outPath = fs::path(out.toUtf8().toStdString());
+    const std::string pwd = password_.toStdString();
+    const int count = static_cast<int>(pages.size());
 
-    if (!st.ok()) {
-        QMessageBox::warning(this, TR("保存失败"), QString::fromStdString(st.toString()));
-        emit logMessage(TR("页面编辑失败: ") + QString::fromStdString(st.toString()));
-        return;
-    }
-    emit logMessage(TR("页面编辑完成：%1 页 -> %2").arg(pages_.size()).arg(out));
-    accept();
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("页面重组中…"),
+        [backend, pages, outPath, pwd] { return backend->assemble(pages, outPath, pwd); },
+        [this, out, count](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("保存失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("页面编辑失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("页面编辑完成：%1 页 -> %2").arg(count).arg(out));
+            accept();
+        });
 }

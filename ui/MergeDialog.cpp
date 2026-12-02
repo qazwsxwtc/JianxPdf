@@ -1,27 +1,35 @@
 #include "MergeDialog.h"
 #include "I18nUi.h"
 
+#include <filesystem>
+#include <vector>
+
 #include <QAbstractItemView>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QListWidget>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "DialogCommon.h"
 #include "DropListWidget.h"
+#include "pdfword/path_util.hpp"
 
 namespace {
 const char* kPathKey = "pdfPath";
 }
 
-MergeDialog::MergeDialog(const QStringList& candidates, QWidget* parent) : QDialog(parent) {
+MergeDialog::MergeDialog(const QStringList& candidates, std::shared_ptr<pw::IPdfBackend> backend,
+                         QWidget* parent)
+    : QDialog(parent), backend_(std::move(backend)) {
     setWindowTitle(TR("合并 PDF — 选择要合并的文件"));
-    resize(560, 460);
+    resize(580, 500);
 
     auto* root = new QVBoxLayout(this);
     root->addWidget(new QLabel(TR("待合并的文件（按列表顺序拼接，越靠上越前；可拖入 PDF）："), this));
@@ -34,17 +42,20 @@ MergeDialog::MergeDialog(const QStringList& candidates, QWidget* parent) : QDial
     list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     root->addWidget(list_, 1);
 
-    auto* fileRow = new QHBoxLayout();
-    auto* addBtn = new QPushButton(TR("添加 PDF…"), this);
-    auto* removeBtn = new QPushButton(TR("移除选中"), this);
-    auto* upBtn = new QPushButton(TR("上移"), this);
-    auto* downBtn = new QPushButton(TR("下移"), this);
+    auto* fileButtons = new QWidget(this);
+    auto* fileRow = new QHBoxLayout(fileButtons);
+    fileRow->setContentsMargins(0, 0, 0, 0);
+    auto* addBtn = new QPushButton(TR("添加 PDF…"), fileButtons);
+    auto* removeBtn = new QPushButton(TR("移除选中"), fileButtons);
+    auto* upBtn = new QPushButton(TR("上移"), fileButtons);
+    auto* downBtn = new QPushButton(TR("下移"), fileButtons);
     fileRow->addWidget(addBtn);
     fileRow->addWidget(removeBtn);
     fileRow->addWidget(upBtn);
     fileRow->addWidget(downBtn);
     fileRow->addStretch(1);
-    root->addLayout(fileRow);
+    root->addWidget(fileButtons);
+    fileButtons_ = fileButtons;
 
     auto* outRow = new QHBoxLayout();
     outRow->addWidget(new QLabel(TR("输出文件"), this));
@@ -55,8 +66,32 @@ MergeDialog::MergeDialog(const QStringList& candidates, QWidget* parent) : QDial
     outRow->addWidget(browseBtn);
     root->addLayout(outRow);
 
-    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    box->button(QDialogButtonBox::Ok)->setText(TR("合并"));
+    summary_ = new QLabel(this);
+    summary_->setObjectName(QStringLiteral("mergeSummary"));
+    summary_->setText(TR("合并会把列表里的文件按顺序拼成一个 PDF，源文件不变。"));
+    root->addWidget(summary_);
+
+    // ---- 进度 / 结果：整行加粗，成功蓝 / 失败红 / 跳过绿 ----
+    progress_ = new QProgressBar(this);
+    progress_->setObjectName(QStringLiteral("mergeProgress"));
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    root->addWidget(progress_);
+
+    status_ = new QLabel(TR("就绪"), this);
+    status_->setObjectName(QStringLiteral("mergeStatus"));
+    root->addWidget(status_);
+
+    auto* btnRow = new QHBoxLayout();
+    mergeBtn_ = new QPushButton(TR("开始合并"), this);
+    mergeBtn_->setObjectName(QStringLiteral("mergeStartButton"));
+    mergeBtn_->setDefault(true);
+    btnRow->addStretch(1);
+    btnRow->addWidget(mergeBtn_);
+    root->addLayout(btnRow);
+
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    box->button(QDialogButtonBox::Close)->setText(TR("关闭"));
     root->addWidget(box);
 
     for (const auto& path : candidates) appendFile(path);
@@ -72,19 +107,7 @@ MergeDialog::MergeDialog(const QStringList& candidates, QWidget* parent) : QDial
     connect(upBtn, &QPushButton::clicked, this, &MergeDialog::moveUp);
     connect(downBtn, &QPushButton::clicked, this, &MergeDialog::moveDown);
     connect(browseBtn, &QPushButton::clicked, this, &MergeDialog::pickOutput);
-    connect(box, &QDialogButtonBox::accepted, this, [this] {
-        if (list_->count() < 2) {
-            QMessageBox::information(this, TR("至少两个文件"),
-                                     TR("合并至少需要 2 个 PDF 文件"));
-            return;
-        }
-        if (output_->text().trimmed().isEmpty()) {
-            QMessageBox::information(this, TR("需要输出路径"),
-                                     TR("请先指定合并后的输出文件"));
-            return;
-        }
-        accept();
-    });
+    connect(mergeBtn_, &QPushButton::clicked, this, &MergeDialog::startMerge);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }
 
@@ -101,6 +124,7 @@ void MergeDialog::appendFile(const QString& path) {
 }
 
 void MergeDialog::addFiles() {
+    if (busy_) return;
     const QString dir = list_->count() > 0
                             ? QFileInfo(list_->item(list_->count() - 1)->data(Qt::UserRole).toString()).absolutePath()
                             : QString();
@@ -111,10 +135,12 @@ void MergeDialog::addFiles() {
 }
 
 void MergeDialog::removeSelected() {
+    if (busy_) return;
     for (auto* item : list_->selectedItems()) delete item;
 }
 
 void MergeDialog::moveUp() {
+    if (busy_) return;
     auto* item = list_->currentItem();
     if (item == nullptr) return;
     const int row = list_->row(item);
@@ -125,6 +151,7 @@ void MergeDialog::moveUp() {
 }
 
 void MergeDialog::moveDown() {
+    if (busy_) return;
     auto* item = list_->currentItem();
     if (item == nullptr) return;
     const int row = list_->row(item);
@@ -135,10 +162,62 @@ void MergeDialog::moveDown() {
 }
 
 void MergeDialog::pickOutput() {
+    if (busy_) return;
     const QString suggested = output_->text().trimmed().isEmpty() ? suggestOutput() : output_->text();
     const QString out = QFileDialog::getSaveFileName(this, TR("合并输出文件"), suggested,
                                                      QStringLiteral("PDF (*.pdf)"));
     if (!out.isEmpty()) output_->setText(out);
+}
+
+void MergeDialog::setBusy(bool busy) {
+    busy_ = busy;
+    list_->setEnabled(!busy);
+    fileButtons_->setEnabled(!busy);
+    output_->setEnabled(!busy);
+    mergeBtn_->setEnabled(!busy);
+}
+
+void MergeDialog::startMerge() {
+    if (busy_) return;
+    if (list_->count() < 2) {
+        QMessageBox::information(this, TR("至少两个文件"), TR("合并至少需要 2 个 PDF 文件"));
+        return;
+    }
+    if (output_->text().trimmed().isEmpty()) {
+        QMessageBox::information(this, TR("需要输出路径"), TR("请先指定合并后的输出文件"));
+        return;
+    }
+    if (backend_ == nullptr) {
+        QMessageBox::warning(this, TR("合并失败"), TR("PDF 后端不可用"));
+        return;
+    }
+
+    const QStringList inputs = files();
+    const QString out = outputPath();
+
+    std::vector<std::filesystem::path> paths;
+    paths.reserve(static_cast<std::size_t>(inputs.size()));
+    for (const auto& f : inputs) paths.emplace_back(pw::fsPath(f.toUtf8().toStdString()));
+
+    auto backend = backend_;
+    const std::filesystem::path outPath = pw::fsPath(out.toUtf8().toStdString());
+    const int count = inputs.size();
+
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_, TR("合并中…"),
+        [backend, paths, outPath] { return backend->merge(paths, outPath); },
+        [this, out, count](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                QMessageBox::warning(this, TR("合并失败"), QString::fromStdString(st.toString()));
+                emit logMessage(TR("合并失败: ") + QString::fromStdString(st.toString()));
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage(TR("已合并 %1 个 PDF -> %2").arg(count).arg(out));
+        });
 }
 
 QString MergeDialog::suggestOutput() const {
