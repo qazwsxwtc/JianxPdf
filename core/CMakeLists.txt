@@ -11,6 +11,7 @@ add_library(pdfword_core STATIC
     src/docx_writer.cpp
     src/pdf_backend_factory.cpp
     src/pdf_backend_stub.cpp
+    src/redact_detect.cpp
     src/converter.cpp
     src/job.cpp
 )

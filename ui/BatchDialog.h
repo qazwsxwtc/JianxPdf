@@ -26,9 +26,9 @@ class QSpinBox;
 class QWidget;
 class DropListWidget;
 
-// 「批量」菜单下的八类操作。一个对话框只服务一种操作（构造时定死），
-// 参数区按操作只建需要的那几行，避免八套控件挤在一个窗口里。
-enum class BatchOp { Split, Extract, Metadata, Security, Compress, Watermark, Ocr, Convert };
+// 「批量」菜单下的九类操作。一个对话框只服务一种操作（构造时定死），
+// 参数区按操作只建需要的那几行，避免九套控件挤在一个窗口里。
+enum class BatchOp { Split, Extract, Metadata, Security, Compress, Watermark, Redact, Ocr, Convert };
 
 // 批量处理窗口：文件列表 + 操作参数 + 输出目录，点开始后交给**独立线程池**并行跑。
 //
@@ -115,6 +115,12 @@ private:
     QDoubleSpinBox* wmScale_ = nullptr;
     QCheckBox* wmTile_ = nullptr;
     QDoubleSpinBox* wmOpacity_ = nullptr;
+    QCheckBox* redactPhone_ = nullptr;                        // Redact：六类敏感信息，至少选一类
+    QCheckBox* redactIdCard_ = nullptr;
+    QCheckBox* redactBankCard_ = nullptr;
+    QCheckBox* redactPassport_ = nullptr;
+    QCheckBox* redactEmail_ = nullptr;
+    QCheckBox* redactAddress_ = nullptr;
     QComboBox* ocrLang_ = nullptr;                           // Ocr
     QCheckBox* ocrPdf_ = nullptr;
     QCheckBox* ocrTxt_ = nullptr;

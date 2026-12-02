@@ -13,6 +13,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -67,6 +68,7 @@ struct BatchParams {
     float wmOpacity = 0.15f;
     float wmScale = 0.30f;
     bool wmTile = false;
+    unsigned redactKinds = 0;        // Redact
     std::string ocrLang;             // Ocr
     bool ocrPdf = true;
     bool ocrTxt = true;
@@ -178,6 +180,24 @@ BatchResult processOne(const std::shared_ptr<pw::IPdfBackend>& backend,
                            .arg(QString::fromStdString(p.wmPosition))
                            .arg(out)};
         }
+        case BatchOp::Redact: {
+            const QString out = BatchDialog::uniquePath(
+                p.outDir + QLatin1Char('/') + stem + TR("_脱敏") + QStringLiteral(".pdf"));
+            pw::RedactOptions ro;
+            ro.kinds = p.redactKinds;
+            pw::RedactReport rep;
+            const pw::Status st = backend->redactSensitive(src, toFs(out), ro, p.srcPwd, &rep);
+            if (!st.ok()) return fail(file, st);
+            if (rep.total == 0) {
+                // 没命中不算失败：按“跳过”记，日志里一眼能看出这个文件不需要脱敏
+                return {2, TR("%1 — 未发现所选类型的敏感信息")
+                               .arg(QFileInfo(file).fileName())};
+            }
+            return {0, TR("已脱敏 %1 处（%2）-> %3")
+                           .arg(rep.total)
+                           .arg(redactKindSummary(rep))
+                           .arg(out)};
+        }
         case BatchOp::Ocr: {
             const QString pdfOut =
                 p.ocrPdf ? BatchDialog::uniquePath(p.outDir + QLatin1Char('/') + stem
@@ -245,6 +265,7 @@ QString BatchDialog::opName(BatchOp op) {
         case BatchOp::Security: return TR("加密 / 解密");
         case BatchOp::Compress: return TR("压缩");
         case BatchOp::Watermark: return TR("水印");
+        case BatchOp::Redact: return TR("红敏脱敏");
         case BatchOp::Ocr: return TR("OCR 文字识别");
         case BatchOp::Convert: return TR("转换");
     }
@@ -584,6 +605,39 @@ QWidget* BatchDialog::buildOpParams() {
             syncMode();
             break;
         }
+        case BatchOp::Redact: {
+            form->addRow(new QLabel(TR("同一个勾选套用到每个文件；至少选一类，可多选。"), page));
+
+            auto* grid = new QGridLayout();
+            auto pick = [&](const QString& text, const QString& name) {
+                auto* cb = new QCheckBox(text, page);
+                cb->setObjectName(name);
+                cb->setChecked(true);
+                return cb;
+            };
+            redactPhone_ = pick(TR("手机号"), QStringLiteral("batchRedactPhone"));
+            redactIdCard_ = pick(TR("身份证号"), QStringLiteral("batchRedactIdCard"));
+            redactBankCard_ = pick(TR("银行卡号"), QStringLiteral("batchRedactBankCard"));
+            redactPassport_ = pick(TR("护照号"), QStringLiteral("batchRedactPassport"));
+            redactEmail_ = pick(TR("邮箱"), QStringLiteral("batchRedactEmail"));
+            redactAddress_ = pick(TR("地址"), QStringLiteral("batchRedactAddress"));
+            grid->addWidget(redactPhone_, 0, 0);
+            grid->addWidget(redactIdCard_, 0, 1);
+            grid->addWidget(redactBankCard_, 1, 0);
+            grid->addWidget(redactPassport_, 1, 1);
+            grid->addWidget(redactEmail_, 2, 0);
+            grid->addWidget(redactAddress_, 2, 1);
+            form->addRow(TR("脱敏类型"), grid);
+
+            auto* hint = new QLabel(
+                TR("命中处会把原文字真正删除并压黑块，输出到“主名_脱敏.pdf”；"
+                   "源文件不动。只认文字层，扫描件请先批量 OCR。"),
+                page);
+            hint->setWordWrap(true);
+            hint->setStyleSheet(QStringLiteral("color:#666;"));
+            form->addRow(hint);
+            break;
+        }
         case BatchOp::Ocr: {
             auto* engineLabel =
                 new QLabel(QString::fromStdString(pw::ocrCapabilityReport()), page);
@@ -830,6 +884,21 @@ void BatchDialog::startBatch() {
                     QMessageBox::information(this, windowTitle(), TR("先填要打的水印文字"));
                     return;
                 }
+            }
+            break;
+        }
+        case BatchOp::Redact: {
+            p.redactKinds = 0;
+            if (redactPhone_->isChecked()) p.redactKinds |= pw::RedactPhone;
+            if (redactIdCard_->isChecked()) p.redactKinds |= pw::RedactIdCard;
+            if (redactBankCard_->isChecked()) p.redactKinds |= pw::RedactBankCard;
+            if (redactPassport_->isChecked()) p.redactKinds |= pw::RedactPassport;
+            if (redactEmail_->isChecked()) p.redactKinds |= pw::RedactEmail;
+            if (redactAddress_->isChecked()) p.redactKinds |= pw::RedactAddress;
+            if (p.redactKinds == 0) {
+                QMessageBox::information(this, windowTitle(),
+                                         TR("至少勾选一种要脱敏的信息类型。"));
+                return;
             }
             break;
         }

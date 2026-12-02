@@ -81,6 +81,7 @@
 #include "PrintDialog.h"
 #include "SecurityDialog.h"
 #include "WatermarkDialog.h"
+#include "RedactDialog.h"
 #include "pdfword/converter.hpp"
 #include "pdfword/job.hpp"
 #include "pdfword/path_util.hpp"
@@ -159,7 +160,8 @@ int main(int argc, char** argv) {
         TR("开始转换…"), TR("合并 PDF…"), TR("拆分 PDF…"),
         TR("抽取页面…"), TR("页面编辑…"),
         TR("元数据…"), TR("加密 / 解密…"), TR("压缩…"),
-        TR("水印…"), TR("图片转 PDF…"),
+        TR("水印…"), TR("红敏脱敏…"), TR("批量红敏脱敏…"),
+        TR("图片转 PDF…"),
         TR("LibreOffice 下载…"),
         TR("添加文件…"), TR("清空列表"), TR("打印…"),
         TR("修改文字、图片…"), TR("注释批注…"), TR("添加超链接…"),
@@ -489,6 +491,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<SecurityDialog> secDlg;
     std::unique_ptr<CompressDialog> cmpDlg;
     std::unique_ptr<WatermarkDialog> wmDlg;
+    std::unique_ptr<RedactDialog> redactDlg;
     std::unique_ptr<ImageToPdfDialog> imgDlg;
     std::unique_ptr<OcrDialog> ocrDlg;
     std::unique_ptr<AnnotDialog> annotDlg;
@@ -503,6 +506,7 @@ int main(int argc, char** argv) {
         secDlg = std::make_unique<SecurityDialog>(converter->pdfBackend(), sample, nullptr);
         cmpDlg = std::make_unique<CompressDialog>(converter->pdfBackend(), sample, nullptr);
         wmDlg = std::make_unique<WatermarkDialog>(converter->pdfBackend(), sample, nullptr);
+        redactDlg = std::make_unique<RedactDialog>(converter->pdfBackend(), sample, nullptr);
         imgDlg = std::make_unique<ImageToPdfDialog>(converter->pdfBackend(),
                                                     QFileInfo(sample).absolutePath(), nullptr);
         ocrDlg = std::make_unique<OcrDialog>(converter->pdfBackend(), sample, nullptr);
@@ -524,6 +528,7 @@ int main(int argc, char** argv) {
             {secDlg.get(), "securityProgress", "加解密"},
             {cmpDlg.get(), "compressProgress", "压缩"},
             {wmDlg.get(), "watermarkProgress", "水印"},
+            {redactDlg.get(), "redactProgress", "红敏脱敏"},
             {imgDlg.get(), "imageToPdfProgress", "图片转 PDF"},
             {ocrDlg.get(), "ocrProgress", "OCR"},
         };
@@ -552,6 +557,20 @@ int main(int argc, char** argv) {
         check(wmDlg->findChild<QDoubleSpinBox*>(QStringLiteral("watermarkScale")) != nullptr, TR("水印窗口有图片宽度比例"));
         check(wmDlg->findChild<QCheckBox*>(QStringLiteral("watermarkTile")) != nullptr, TR("水印窗口有网格平铺开关"));
         check(wmDlg->findChild<QDoubleSpinBox*>(QStringLiteral("watermarkOpacity")) != nullptr, TR("两种水印共用不透明度"));
+        {
+            const char* kinds[] = {"redactPhoneCheck",   "redactIdCardCheck",
+                                   "redactBankCardCheck", "redactPassportCheck",
+                                   "redactEmailCheck",    "redactAddressCheck"};
+            int checkedKinds = 0;
+            for (const char* name : kinds) {
+                auto* cb = redactDlg->findChild<QCheckBox*>(QString::fromLatin1(name));
+                if (cb != nullptr && cb->isChecked()) ++checkedKinds;
+            }
+            check(checkedKinds == 6, TR("红敏脱敏六类复选框都在且默认全选"));
+            auto* redactOut = redactDlg->findChild<QLineEdit*>(QStringLiteral("redactOutput"));
+            check(redactOut != nullptr && redactOut->text().contains(TR("_脱敏")),
+                  TR("红敏脱敏默认输出名带 _脱敏 后缀"));
+        }
         check(imgDlg->findChild<QListWidget*>(QStringLiteral("imageList")) != nullptr, TR("图片转 PDF 窗口有图片列表"));
         auto* imgDrop = imgDlg->findChild<DropListWidget*>(QStringLiteral("imageList"));
         check(imgDrop != nullptr && imgDrop->acceptDrops(), TR("图片转 PDF 窗口的列表接受拖入图片"));
@@ -649,10 +668,36 @@ int main(int argc, char** argv) {
     }
 
     // ---- 任务队列带密码：加密 PDF -> docx，验证 password 真透传到 ConvertOptions ----
+    // 顺带验证状态栏那枚任务进度：空闲时收起，任务来了才亮，跑完自己收回去
     if (!password.isEmpty()) {
         const std::filesystem::path out(dst.toStdString());
+        auto* jobProgress = window.findChild<QWidget*>(QStringLiteral("jobProgress"));
         jobs->enqueue(pw::fsPath(sample.toUtf8().toStdString()), out, "docx", password.toStdString());
+
+        // worker 起来后才会发第一个 Running 通知，最多等 2 秒
+        QElapsedTimer settle;
+        settle.start();
+        bool sawProgress = jobProgress != nullptr && !jobProgress->isHidden();
+        while (!sawProgress && settle.hasExpired(2000) == false) {
+            QThread::msleep(40);
+            QApplication::processEvents();
+            sawProgress = jobProgress != nullptr && !jobProgress->isHidden();
+        }
+        check(sawProgress, TR("有转换任务时状态栏出现进度条（细条 + 百分比）"));
+        if (sawProgress) {
+            QDir().mkpath(shotDir);
+            window.grab().save(shotDir + QStringLiteral("/main-window-progress.png"), "PNG");
+        }
+
         jobs->waitAll();
+        settle.restart();
+        while (jobProgress != nullptr && !jobProgress->isHidden() && !settle.hasExpired(3000)) {
+            QThread::msleep(40);
+            QApplication::processEvents();
+        }
+        check(jobProgress == nullptr || jobProgress->isHidden(),
+              TR("任务结束后进度条自动收起（不再留一条空槽 + 0%）"));
+
         auto snap = jobs->snapshot();
         check(!snap.empty(), TR("任务已入队"));
         if (!snap.empty()) {
@@ -693,19 +738,27 @@ int main(int argc, char** argv) {
                 active.erase(info.id);
             }
         });
+        // 只认这一批的 id：队列里还留着前面带密码那次任务，按快照总数数会多算一个
+        std::set<int> batchIds;
         for (int i = 0; i < n; ++i) {
             const QString out = convDir + QStringLiteral("/c%1.docx").arg(i);
-            jobs->enqueue(pw::fsPath(srcs[i].toUtf8().toStdString()),
-                          pw::fsPath(out.toUtf8().toStdString()), "docx");
+            batchIds.insert(jobs->enqueue(pw::fsPath(srcs[i].toUtf8().toStdString()),
+                                          pw::fsPath(out.toUtf8().toStdString()), "docx"));
         }
         jobs->waitAll();
         jobs->setListener(nullptr);
 
         auto snap = jobs->snapshot();
         int done = 0;
+        int failed = 0;
+        int unsettled = 0;
         for (const auto& j : snap) {
+            if (batchIds.count(j.id) == 0) continue;
             if (j.state == pw::JobState::Done) ++done;
+            else if (j.state == pw::JobState::Failed) ++failed;
+            else if (j.state != pw::JobState::Cancelled) ++unsettled;
         }
+        std::printf("conv states done=%d failed=%d unsettled=%d\n", done, failed, unsettled);
         check(done == n, TR("6 个并行转换任务全部完成"));
         bool allExist = true;
         for (int i = 0; i < n; ++i) {
@@ -995,22 +1048,26 @@ int main(int argc, char** argv) {
             QApplication::processEvents();
             check(view->zoom() > beforeWheel, TR("Ctrl + 滚轮在预览区里放大一档"));
 
-            // 导航条挂在状态栏上：和右下角 0% 进度条同一行，预览区不再被占一行
+            // 导航条挂在状态栏上：和右下角任务进度同一行，预览区不再被占一行
             auto* pageNav = window.findChild<QWidget*>(QStringLiteral("pageNav"));
             auto* pageSpin = window.findChild<QSpinBox*>(QStringLiteral("pageSpin"));
             check(pageNav != nullptr && pageSpin != nullptr,
                   TR("导航条带上一页/下一页/放大/缩小/页码输入"));
             if (pageNav != nullptr && pageSpin != nullptr) {
+                auto* progressHost = window.findChild<QWidget*>(QStringLiteral("jobProgress"));
                 auto* progressBar = window.findChild<QProgressBar*>(QStringLiteral("progressBar"));
                 check(pageNav->parentWidget() == window.statusBar(),
-                      TR("导航条挂在状态栏上（和 0% 进度条同一个容器）"));
-                if (progressBar != nullptr) {
+                      TR("导航条挂在状态栏上（和任务进度同一个容器）"));
+                check(progressHost != nullptr && progressBar != nullptr,
+                      TR("状态栏上有任务进度（细条 + 百分比文字）"));
+                if (progressHost != nullptr) {
+                    check(progressHost->parentWidget() == window.statusBar(),
+                          TR("任务进度也挂在状态栏上"));
+                    check(progressHost->isHidden(),
+                          TR("没有转换任务时进度整条收起（不再常驻一条空槽 + 0%）"));
                     const QRect navInWin(pageNav->mapTo(&window, QPoint(0, 0)), pageNav->size());
-                    const QRect progressInWin(progressBar->mapTo(&window, QPoint(0, 0)),
-                                              progressBar->size());
-                    check(qAbs(navInWin.center().y() - progressInWin.center().y()) <= 14 &&
-                              navInWin.bottom() >= window.height() - 6,
-                          TR("导航按钮与底部 0% 进度条在同一行（都贴窗口最底）"));
+                    check(navInWin.bottom() >= window.height() - 6,
+                          TR("导航按钮贴窗口最底一行"));
                 }
                 check(pageNav->findChildren<QToolButton*>().size() >= 5,
                       TR("导航条里有四个翻页缩放按钮 + 一个折叠按钮"));
@@ -1057,6 +1114,7 @@ int main(int argc, char** argv) {
         if (secDlg) shoot(secDlg.get(), "security-dialog");
         if (cmpDlg) shoot(cmpDlg.get(), "compress-dialog");
         if (wmDlg) shoot(wmDlg.get(), "watermark-dialog");
+        if (redactDlg) shoot(redactDlg.get(), "redact-dialog");
         if (wmDlg) {
             // 再截一张图片页签的图（新增功能的视觉基线）
             auto* tabs = wmDlg->findChild<QTabWidget*>(QStringLiteral("watermarkTabs"));
@@ -1425,7 +1483,7 @@ int main(int argc, char** argv) {
             shoot(&window, "main-window-inline-edit");
         }
 
-        // ---- 批量菜单：八类操作（含批量转换），线程池并行（一线程一文件），真跑真出件 ----
+        // ---- 批量菜单：九类操作（含批量转换），线程池并行（一线程一文件），真跑真出件 ----
         {
             auto* batchMenu = window.findChild<QMenu*>(QStringLiteral("menuBatch"));
             int batchOps = 0;
@@ -1434,7 +1492,7 @@ int main(int argc, char** argv) {
                     if (!act->isSeparator()) ++batchOps;
                 }
             }
-            check(batchMenu != nullptr && batchOps == 8, TR("批量菜单挂着 8 个操作"));
+            check(batchMenu != nullptr && batchOps == 9, TR("批量菜单挂着 9 个操作"));
             if (!sample.isEmpty()) {
                 const QString batchDir = QDir::temp().filePath(QStringLiteral("pdfword-batch-smoke"));
                 QDir(batchDir).removeRecursively();
@@ -1451,6 +1509,28 @@ int main(int argc, char** argv) {
                 check(QFileInfo::exists(batchFiles.first()), TR("批量冒烟的样本副本建出来了"));
                 const QString outRoot = batchDir + QStringLiteral("/out");
                 QDir().mkpath(outRoot);
+
+                // 批量红敏脱敏：六类复选框要真的排进参数区，默认全选
+                {
+                    BatchDialog redactBatch(converter->pdfBackend(), BatchOp::Redact, batchFiles,
+                                            nullptr);
+                    redactBatch.show();
+                    QApplication::processEvents(QEventLoop::AllEvents, 20);
+                    const char* kinds[] = {"batchRedactPhone",   "batchRedactIdCard",
+                                           "batchRedactBankCard", "batchRedactPassport",
+                                           "batchRedactEmail",    "batchRedactAddress"};
+                    int checkedKinds = 0;
+                    for (const char* name : kinds) {
+                        auto* cb = redactBatch.findChild<QCheckBox*>(QString::fromLatin1(name));
+                        if (cb != nullptr && cb->isChecked()) ++checkedKinds;
+                    }
+                    check(checkedKinds == 6, TR("批量红敏脱敏有六类复选框且默认全选"));
+                    QDir().mkpath(shotDir);
+                    check(redactBatch.grab().save(
+                              QDir(shotDir).filePath(QStringLiteral("batch-redact-dialog.png")),
+                              "PNG"),
+                          TR("批量红敏脱敏窗口截成了 batch-redact-dialog.png"));
+                }
 
                 // 起一轮批量并转事件循环等它收尾；configure 负责把参数填成合法值
                 const auto runBatch = [&](BatchOp op, const QStringList& inputs,

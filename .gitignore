@@ -53,8 +53,7 @@ packaging/_app/
 packaging/_build/
 
 # ---- 冒烟截图与测试产物 ----
-ui-shots/
-ui-shots-*/
+ui-shots*/
 out-test/
 
 # ---- 运行时派生件 ----

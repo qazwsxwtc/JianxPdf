@@ -120,6 +120,10 @@ public:
                         const std::string&) override {
         return Status::error(ErrorCode::BackendMissing, unavailableReason());
     }
+    Status redactSensitive(const fs::path&, const fs::path&, const RedactOptions&,
+                           const std::string&, RedactReport*) override {
+        return Status::error(ErrorCode::BackendMissing, unavailableReason());
+    }
     Status replaceTextAt(const fs::path&, const fs::path&, int, const RectD&, const std::string&,
                          const ReplaceOptions&, const std::string&) override {
         return Status::error(ErrorCode::BackendMissing, unavailableReason());
