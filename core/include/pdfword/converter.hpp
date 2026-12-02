@@ -41,6 +41,8 @@ public:
 
     std::shared_ptr<IPdfBackend> pdfBackend() const { return backend_; }
     OfficeRunner& office() { return office_; }
+    // 只查「配没配、在不在」，不起 soffice 进程；界面在开窗前判断能否做 Word -> PDF
+    bool officeAvailable() const { return office_.available(); }
 
     // 一行一条，给 CLI doctor / UI 状态栏用
     std::string capabilityReport() const;

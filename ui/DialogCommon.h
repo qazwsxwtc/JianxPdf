@@ -8,10 +8,24 @@
 #include <QObject>
 #include <QProgressBar>
 #include <QString>
+#include <QStringList>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "I18nUi.h"
 #include "pdfword/result.hpp"
+
+// 转换类窗口可入列的文档扩展名（小写、不带点）。批量转换与「转换」窗口共用一份，
+// 免得两处过滤器各写一套、拖入时一边收一边不收。
+inline QStringList convertibleExtensions() {
+    return {QStringLiteral("pdf"), QStringLiteral("docx"), QStringLiteral("doc"),
+            QStringLiteral("odt"), QStringLiteral("rtf"), QStringLiteral("txt"),
+            QStringLiteral("xlsx"), QStringLiteral("pptx")};
+}
+
+// 与 convertibleExtensions 对应的文件对话框过滤器
+inline QString convertibleFileFilter() {
+    return TR("文档 (*.pdf *.docx *.doc *.odt *.rtf *.txt *.xlsx *.pptx);;所有文件 (*.*)");
+}
 
 // 五个文档级工具窗口共用的"默认输出名"规则：<源目录>/<源主名><后缀>.pdf
 // 放在头里 inline，避免每个对话框各写一份。

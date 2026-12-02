@@ -10,6 +10,10 @@
 
 #include <pdfword/pdf_backend.hpp>
 
+namespace pw {
+class Converter;
+}
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -22,9 +26,9 @@ class QSpinBox;
 class QWidget;
 class DropListWidget;
 
-// 「批量」菜单下的七类操作。一个对话框只服务一种操作（构造时定死），
-// 参数区按操作只建需要的那几行，避免七套控件挤在一个窗口里。
-enum class BatchOp { Split, Extract, Metadata, Security, Compress, Watermark, Ocr };
+// 「批量」菜单下的八类操作。一个对话框只服务一种操作（构造时定死），
+// 参数区按操作只建需要的那几行，避免八套控件挤在一个窗口里。
+enum class BatchOp { Split, Extract, Metadata, Security, Compress, Watermark, Ocr, Convert };
 
 // 批量处理窗口：文件列表 + 操作参数 + 输出目录，点开始后交给**独立线程池**并行跑。
 //
@@ -42,6 +46,9 @@ class BatchDialog : public QDialog {
 public:
     BatchDialog(std::shared_ptr<pw::IPdfBackend> backend, BatchOp op,
                 const QStringList& initialFiles, QWidget* parent = nullptr);
+    // 批量转换要多一个 Converter：PDF 处理走 backend，Word ⇄ PDF 走 LibreOffice / DocxWriter。
+    BatchDialog(std::shared_ptr<pw::IPdfBackend> backend, std::shared_ptr<pw::Converter> converter,
+                BatchOp op, const QStringList& initialFiles, QWidget* parent = nullptr);
     ~BatchDialog() override;
 
     // 操作显示名（窗口标题 / 日志用），如 "拆分 PDF"
@@ -71,6 +78,7 @@ private:
     QWidget* buildOpParams();          // 按 op_ 只建当前操作的参数区
 
     std::shared_ptr<pw::IPdfBackend> backend_;
+    std::shared_ptr<pw::Converter> converter_;
     BatchOp op_;
 
     // ---- 公共控件 ----
@@ -110,6 +118,8 @@ private:
     QComboBox* ocrLang_ = nullptr;                           // Ocr
     QCheckBox* ocrPdf_ = nullptr;
     QCheckBox* ocrTxt_ = nullptr;
+    QComboBox* convertTarget_ = nullptr;                      // Convert
+    QLabel* convertNotice_ = nullptr;                         // Convert：无 LibreOffice 的红字提示
 
     // ---- 运行状态 ----
     QThreadPool pool_;                 // 私有池：上限 = min(文件数, 逻辑核数×1.3)

@@ -34,6 +34,7 @@
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QScreen>
@@ -54,9 +55,11 @@
 #include "CompressDialog.h"
 #include "ConvertDialog.h"
 #include "BatchDialog.h"
+#include "DialogCommon.h"
 #include "DropListWidget.h"
 #include "ExtractDialog.h"
 #include "ImageToPdfDialog.h"
+#include "LibreOfficeDownloader.h"
 #include "EditDialogs.h"
 #include "OcrDialog.h"
 #include "MergeDialog.h"
@@ -1198,9 +1201,12 @@ void MainWindow::createMenus() {
     pdfMenu->addAction(TR("图片转 PDF…"), this, &MainWindow::openImageToPdf);
     pdfMenu->addAction(TR("OCR 文字识别…"), this, &MainWindow::openOcr);
 
-    // ---- 批量：七类操作各开一个批量窗口（线程池并行，一线程一文件）----
+    // ---- 批量：七类 PDF 操作 + 批量转换（Word/文档 ⇄ PDF），各开一个批量窗口 ----
     auto* batchMenu = menuBar()->addMenu(TR("批量(&B)"));
     batchMenu->setObjectName(QStringLiteral("menuBatch"));
+    batchMenu->addAction(TR("批量转换…"), this,
+                         [this] { openBatch(static_cast<int>(BatchOp::Convert)); });
+    batchMenu->addSeparator();
     batchMenu->addAction(TR("批量拆分 PDF…"), this,
                          [this] { openBatch(static_cast<int>(BatchOp::Split)); });
     batchMenu->addAction(TR("批量抽取页面…"), this,
@@ -1350,6 +1356,9 @@ void MainWindow::createMenus() {
     // ---- 帮助 ----
     auto* helpMenu = menuBar()->addMenu(TR("帮助(&H)"));
     helpMenu->addAction(TR("能力报告"), this, &MainWindow::showCapabilityReport);
+    // Word/文档 -> PDF 依赖 LibreOffice；没装的话从这儿直接下官方安装包
+    helpMenu->addAction(TR("LibreOffice 下载…"), this, &MainWindow::downloadLibreOffice);
+    helpMenu->addSeparator();
     helpMenu->addAction(TR("检查更新…"), this, [this] { checkForUpdates(true); });
     // 关掉自动检查的开关（点过「永不再提示」后自动变未勾选，也能从这儿重新打开）
     autoUpdateAct_ = helpMenu->addAction(TR("启动时自动检查更新"));
@@ -1470,6 +1479,114 @@ void MainWindow::showAboutDialog() {
     box.setStandardButtons(QMessageBox::Ok);
     if (auto* ok = box.button(QMessageBox::Ok)) ok->setText(TR("知道了"));
     box.exec();
+}
+
+void MainWindow::downloadLibreOffice() {
+    if (loDownloader_ != nullptr && loDownloader_->running()) {
+        QMessageBox::information(this, TR("LibreOffice 下载"),
+                                 TR("已经有一个 LibreOffice 下载任务在进行。"));
+        return;
+    }
+
+    auto* downloader = new LibreOfficeDownloader(this);
+    loDownloader_ = downloader;
+
+    const auto mb = [](qint64 bytes) {
+        return QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1);
+    };
+
+    auto* progress = new QProgressDialog(TR("正在查询 LibreOffice 最新版本…"), TR("取消"),
+                                         0, 0, this);
+    progress->setObjectName(QStringLiteral("libreOfficeProgress"));
+    progress->setWindowTitle(TR("下载 LibreOffice"));
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setMinimumDuration(0);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    progress->setMinimumWidth(460);
+    progress->show();
+
+    connect(downloader, &LibreOfficeDownloader::status, progress,
+            [progress](const QString& text) { progress->setLabelText(text); });
+    connect(downloader, &LibreOfficeDownloader::progress, progress,
+            [progress, mb](qint64 received, qint64 total) {
+                if (total > 0) {
+                    progress->setRange(0, 100);
+                    progress->setValue(static_cast<int>(received * 100 / total));
+                    progress->setLabelText(TR("正在下载 LibreOffice 安装包：%1 MB / %2 MB")
+                                               .arg(mb(received), mb(total)));
+                } else {
+                    progress->setRange(0, 0);
+                    progress->setLabelText(
+                        TR("正在下载 LibreOffice 安装包：%1 MB").arg(mb(received)));
+                }
+            });
+    connect(progress, &QProgressDialog::canceled, downloader, &LibreOfficeDownloader::cancel);
+
+    connect(downloader, &LibreOfficeDownloader::finished, this,
+            [this, downloader, progress](const QString& path, const QString& version) {
+                progress->close();
+                progress->deleteLater();
+                if (loDownloader_ == downloader) loDownloader_ = nullptr;
+                downloader->deleteLater();
+
+                appendLog(TR("LibreOffice %1 安装包已下载：%2").arg(version, path));
+
+                QMessageBox box(this);
+                box.setIcon(QMessageBox::Question);
+                box.setWindowTitle(TR("LibreOffice 下载完成"));
+                box.setText(TR("LibreOffice %1 安装程序已下载完成。").arg(version));
+                box.setInformativeText(
+                    TR("文件：%1\n\n现在安装吗？安装完成后请重启 Pdf-Toolkit，才能识别到 LibreOffice。")
+                        .arg(path));
+                auto* installBtn = box.addButton(TR("立即安装"), QMessageBox::AcceptRole);
+                box.addButton(TR("稍后"), QMessageBox::RejectRole);
+                box.setDefaultButton(installBtn);
+                box.exec();
+                if (box.clickedButton() != installBtn) {
+                    appendLog(TR("安装包已保留：") + path);
+                    return;
+                }
+                if (QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+                    appendLog(TR("已启动 LibreOffice 安装程序：") + path);
+                } else {
+                    QMessageBox::warning(
+                        this, TR("无法启动安装程序"),
+                        TR("没能启动安装程序，请手动打开：\n%1").arg(path));
+                }
+            });
+
+    connect(downloader, &LibreOfficeDownloader::failed, this,
+            [this, downloader, progress](const QString& reason) {
+                progress->close();
+                progress->deleteLater();
+                if (loDownloader_ == downloader) loDownloader_ = nullptr;
+                downloader->deleteLater();
+
+                if (reason == TR("已取消下载")) {
+                    appendLog(TR("已取消 LibreOffice 下载"));
+                    return;
+                }
+
+                appendLog(TR("LibreOffice 下载失败：") + reason);
+                QMessageBox box(this);
+                box.setIcon(QMessageBox::Warning);
+                box.setWindowTitle(TR("LibreOffice 下载失败"));
+                box.setText(reason);
+                box.setInformativeText(
+                    TR("也可以手动打开 LibreOffice 官方下载页：\n%1")
+                        .arg(QStringLiteral(
+                            "https://www.libreoffice.org/download/download-libreoffice/")));
+                auto* openBtn = box.addButton(TR("打开下载页"), QMessageBox::ActionRole);
+                box.addButton(TR("关闭"), QMessageBox::RejectRole);
+                box.exec();
+                if (box.clickedButton() == openBtn) {
+                    QDesktopServices::openUrl(QUrl(QStringLiteral(
+                        "https://www.libreoffice.org/download/download-libreoffice/")));
+                }
+            });
+
+    downloader->start();
 }
 
 void MainWindow::checkForUpdates(bool interactive) {
@@ -2131,6 +2248,21 @@ void MainWindow::openPrintDialog(int onlyPage) {
 }
 
 void MainWindow::openBatch(int op) {
+    const auto batchOp = static_cast<BatchOp>(op);
+
+    // 批量转换收 PDF 和 Office 文档：预填时按可转换扩展名过滤，别把图片之类塞进去
+    if (batchOp == BatchOp::Convert) {
+        const QStringList exts = convertibleExtensions();
+        QStringList candidates;
+        for (const auto& path : selectedFiles()) {
+            if (exts.contains(fileExt(path))) candidates << path;
+        }
+        BatchDialog dlg(converter_->pdfBackend(), converter_, batchOp, candidates, this);
+        connect(&dlg, &BatchDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
+        dlg.exec();
+        return;
+    }
+
     // 预填列表：选中的 PDF 优先，没选就取列表里全部 PDF；一个都没有也照开窗口，
     // 用户可以在批量窗口里添加或拖入文件。
     QStringList candidates = selectedPdfs();

@@ -56,6 +56,9 @@ public:
     // 阻塞直到队列清空（CLI 批处理用）
     void waitAll();
 
+    // LibreOffice 是否可用（只查配置与路径，不起进程）；转换窗口据此提前提示
+    bool officeAvailable() const;
+
     // 工作线程上限 = floor(逻辑内核数 × 1.3)，至少 1（诊断 / 测试用）
     int workerLimit() const { return maxWorkers_; }
 

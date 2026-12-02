@@ -421,6 +421,7 @@ selects it first):
 | Edit & Annotate(&E) | Edit text & images… / Annotations… / Add hyperlink… / Find & replace… / Forms… | See "Edit & Annotate menu items" below |
 | View(&V) | **Two-level submenus**: `File list ▸` (show / hide ‖ left / right) + `Log window ▸` (show / hide) + `Bookmarks ▸` (show / hide) + `Zoom ▸` (zoom in / zoom out ‖ fit width / fit window / actual size 100%) | Panel visibility and dock side (you can also drag the panel out into a floating window); log visibility; bookmark panel visibility; zoom and fit |
 | Help(&H) | Capability report | Shows backend / LibreOffice / OCR diagnostics (the LibreOffice version comes from the cache; before the first conversion it says "not detected") |
+| Help(&H) | Download LibreOffice… | Looks up the latest stable version on the official LibreOffice site, downloads the Windows x64 MSI into Downloads, then asks whether to install it |
 | Help(&H) | About Pdf-Toolkit… | Short description + version (taken from `project(Pdf-Toolkit VERSION …)`, currently 0.0.5) + contact / e-mail (the e-mail is a link that opens the default mail client) |
 
 **PDF Tools menu items**

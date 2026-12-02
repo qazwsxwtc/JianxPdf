@@ -115,6 +115,8 @@ void JobQueue::waitAll() {
     idleCv_.wait(lock, [this] { return pending_.empty() && runningCount_ == 0; });
 }
 
+bool JobQueue::officeAvailable() const { return converter_ != nullptr && converter_->officeAvailable(); }
+
 void JobQueue::notify(const JobInfo& info) {
     Listener listener;
     {

@@ -44,6 +44,8 @@ set(PDFWORD_UI_SOURCES
     AppIcon.h
     UpdateChecker.cpp
     UpdateChecker.h
+    LibreOfficeDownloader.cpp
+    LibreOfficeDownloader.h
     DialogCommon.h
 )
 

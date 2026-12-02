@@ -29,9 +29,8 @@
 #include <pdfword/page_selection.hpp>
 
 #include "DialogCommon.h"
-
-#include "DialogCommon.h"
 #include "DropListWidget.h"
+#include "pdfword/converter.hpp"
 #include "pdfword/path_util.hpp"
 
 namespace {
@@ -71,6 +70,7 @@ struct BatchParams {
     std::string ocrLang;             // Ocr
     bool ocrPdf = true;
     bool ocrTxt = true;
+    std::string target;              // Convert: "pdf" / "docx"
 };
 
 // state: 0 成功 / 1 失败 / 2 跳过（取消）
@@ -84,8 +84,10 @@ BatchResult fail(const QString& file, const pw::Status& st) {
                    + QString::fromStdString(st.toString())};
 }
 
-// 一个任务只处理一个文件。后端每次调用自建 fz_context / OCR 引擎，线程安全。
-BatchResult processOne(const std::shared_ptr<pw::IPdfBackend>& backend, const BatchParams& p,
+// 一个任务只处理一个文件。后端每次调用自建 fz_context / OCR 引擎，线程安全；
+// 转换任务走共享的 Converter（LibreOffice / MuPDF 两侧都按调用隔离）。
+BatchResult processOne(const std::shared_ptr<pw::IPdfBackend>& backend,
+                       const std::shared_ptr<pw::Converter>& converter, const BatchParams& p,
                        const QString& file) {
     const QString stem = fileStem(file);
     const auto src = toFs(file);
@@ -200,6 +202,35 @@ BatchResult processOne(const std::shared_ptr<pw::IPdfBackend>& backend, const Ba
             }
             return {0, detail};
         }
+        case BatchOp::Convert: {
+            const QString ext = QFileInfo(file).suffix().toLower();
+            const bool isPdf = (ext == QStringLiteral("pdf"));
+            const QString name = QFileInfo(file).fileName();
+            // 方向不匹配的文件不硬转：和「转换」窗口一样按“跳过”记，摘要里一眼能看出来
+            if (p.target == "pdf" && isPdf) {
+                return {2, TR("%1 已经是 PDF，跳过").arg(name)};
+            }
+            if (p.target == "docx" && !isPdf) {
+                return {2, TR("%1 不是 PDF，转 Word 只接受 PDF，跳过").arg(name)};
+            }
+            if (!converter) return {1, TR("转换器不可用")};
+
+            const QString out = BatchDialog::uniquePath(
+                p.outDir + QLatin1Char('/') + stem + QLatin1Char('.')
+                + QString::fromStdString(p.target));
+            pw::ConvertOptions options;
+            options.output = toFs(out);
+            options.pdfPassword = p.srcPwd;
+            std::filesystem::path produced;
+            const pw::Status st =
+                converter->convert(src, options, p.target, &produced);
+            if (!st.ok()) return fail(file, st);
+            return {0, TR("已转换（%1 → %2）-> %3")
+                           .arg(ext)
+                           .arg(QString::fromStdString(p.target))
+                           .arg(produced.empty() ? out
+                                                 : QString::fromStdString(pw::fsUtf8(produced)))};
+        }
     }
     return {1, QFileInfo(file).fileName()};
 }
@@ -215,6 +246,7 @@ QString BatchDialog::opName(BatchOp op) {
         case BatchOp::Compress: return TR("压缩");
         case BatchOp::Watermark: return TR("水印");
         case BatchOp::Ocr: return TR("OCR 文字识别");
+        case BatchOp::Convert: return TR("转换");
     }
     return QString();
 }
@@ -235,7 +267,15 @@ QString BatchDialog::uniquePath(const QString& path) {
 
 BatchDialog::BatchDialog(std::shared_ptr<pw::IPdfBackend> backend, BatchOp op,
                          const QStringList& initialFiles, QWidget* parent)
-    : QDialog(parent), backend_(std::move(backend)), op_(op) {
+    : BatchDialog(std::move(backend), nullptr, op, initialFiles, parent) {}
+
+BatchDialog::BatchDialog(std::shared_ptr<pw::IPdfBackend> backend,
+                         std::shared_ptr<pw::Converter> converter, BatchOp op,
+                         const QStringList& initialFiles, QWidget* parent)
+    : QDialog(parent),
+      backend_(std::move(backend)),
+      converter_(std::move(converter)),
+      op_(op) {
     setWindowTitle(TR("批量%1").arg(opName(op_)));
     resize(780, 680);
 
@@ -251,11 +291,15 @@ BatchDialog::BatchDialog(std::shared_ptr<pw::IPdfBackend> backend, BatchOp op,
     root->addWidget(threadLabel);
 
     // ---- 文件列表 + 三个管理按钮 ----
-    root->addWidget(new QLabel(TR("待处理 PDF（可拖入）"), this));
+    const bool converting = (op_ == BatchOp::Convert);
+    root->addWidget(new QLabel(converting ? TR("待转换文件（可拖入）")
+                                          : TR("待处理 PDF（可拖入）"),
+                               this));
     auto* listRow = new QHBoxLayout();
     list_ = new DropListWidget(this);
     list_->setObjectName(QStringLiteral("batchFileList"));
-    list_->setExtensions({QStringLiteral("pdf")});
+    list_->setExtensions(converting ? convertibleExtensions()
+                                    : QStringList{QStringLiteral("pdf")});
     list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list_->setMinimumHeight(120);
     for (const QString& path : initialFiles) {
@@ -572,6 +616,47 @@ QWidget* BatchDialog::buildOpParams() {
             form->addRow(QString(), ocrTxt_);
             break;
         }
+        case BatchOp::Convert: {
+            convertTarget_ = new QComboBox(page);
+            convertTarget_->setObjectName(QStringLiteral("batchConvertTarget"));
+            convertTarget_->addItem(TR("Word/文档 → PDF（LibreOffice，保版式）"),
+                                    QStringLiteral("pdf"));
+            convertTarget_->addItem(TR("PDF → Word（.docx，提取文字重排，版式有损）"),
+                                    QStringLiteral("docx"));
+            // 和「开始转换」窗口保持一致：默认 PDF -> Word
+            convertTarget_->setCurrentIndex(1);
+            form->addRow(TR("目标格式"), convertTarget_);
+
+            convertNotice_ = new QLabel(page);
+            convertNotice_->setObjectName(QStringLiteral("batchConvertNotice"));
+            convertNotice_->setWordWrap(true);
+            form->addRow(convertNotice_);
+
+            auto* hint = new QLabel(
+                TR("方向不匹配的文件按“跳过”记入日志；PDF 密码只用于打开加密 PDF。"), page);
+            hint->setStyleSheet(QStringLiteral("color:#666;"));
+            form->addRow(hint);
+
+            // 选 PDF 目标时先说清楚缺不缺 LibreOffice，别等点“开始”才失败
+            const auto syncNotice = [this] {
+                const bool toPdf =
+                    convertTarget_->currentData().toString() == QStringLiteral("pdf");
+                const bool officeOk = converter_ != nullptr && converter_->officeAvailable();
+                if (toPdf && !officeOk) {
+                    convertNotice_->setText(
+                        TR("没有 LibreOffice：Word/文档 转 PDF 不可用；PDF 转 Word 不受影响。"));
+                    convertNotice_->setStyleSheet(QStringLiteral("color:#C62828;"));
+                } else {
+                    convertNotice_->setText(
+                        officeOk ? TR("LibreOffice 可用，Word/文档 可以转 PDF。")
+                                 : TR("PDF 转 Word 不需要 LibreOffice。"));
+                    convertNotice_->setStyleSheet(QStringLiteral("color:#2E7D32;"));
+                }
+            };
+            connect(convertTarget_, &QComboBox::currentIndexChanged, this, syncNotice);
+            syncNotice();
+            break;
+        }
     }
     return page;
 }
@@ -587,8 +672,10 @@ QStringList BatchDialog::files() const {
 void BatchDialog::addFiles() {
     const QStringList known = files();
     const QString startDir = known.isEmpty() ? QString() : QFileInfo(known.first()).absolutePath();
-    const QStringList paths = QFileDialog::getOpenFileNames(
-        this, TR("添加文件…"), startDir, QStringLiteral("PDF (*.pdf)"));
+    const QString filter = (op_ == BatchOp::Convert) ? convertibleFileFilter()
+                                                     : QStringLiteral("PDF (*.pdf)");
+    const QStringList paths =
+        QFileDialog::getOpenFileNames(this, TR("添加文件…"), startDir, filter);
     for (const QString& path : paths) {
         if (known.contains(path)) continue;
         auto* item = new QListWidgetItem(QFileInfo(path).fileName(), list_);
@@ -650,7 +737,10 @@ void BatchDialog::startBatch() {
 
     const QStringList inputs = files();
     if (inputs.isEmpty()) {
-        QMessageBox::information(this, windowTitle(), TR("没有可处理的 PDF：先添加文件"));
+        QMessageBox::information(
+            this, windowTitle(),
+            op_ == BatchOp::Convert ? TR("没有可转换的文件：先添加文件")
+                                    : TR("没有可处理的 PDF：先添加文件"));
         return;
     }
     const QString outDir = outDir_->text().trimmed();
@@ -753,6 +843,21 @@ void BatchDialog::startBatch() {
                 return;
             }
             break;
+        case BatchOp::Convert:
+            p.target = convertTarget_->currentData().toString().toStdString();
+            if (p.target == "pdf" && (converter_ == nullptr || !converter_->officeAvailable())) {
+                // 直接报错，不把一批注定失败的任务排进线程池
+                emit logMessage(TR("没有 LibreOffice：Word/文档 转 PDF 无法进行"));
+                QMessageBox::critical(
+                    this, TR("没有 LibreOffice"),
+                    TR("没有 LibreOffice，Word/文档 转 PDF 无法进行。\n\n"
+                       "请先安装 LibreOffice；已安装的话，在 pdfword.ini 里加一行 "
+                       "libre_office=<soffice.exe 或 LibreOffice 目录>，"
+                       "或设置环境变量 PW_LIBREOFFICE_PATH。\n\n"
+                       "PDF 转 Word 不需要 LibreOffice，仍可继续使用。"));
+                return;
+            }
+            break;
     }
 
     // ---- 起线程池：一线程一文件，上限 = min(文件数, floor(逻辑核数 × 1.3)) ----
@@ -773,15 +878,16 @@ void BatchDialog::startBatch() {
                         .arg(pool_.maxThreadCount()));
 
     auto backend = backend_;  // shared_ptr 拷进任务，窗口销毁兜底见析构 waitForDone
+    auto converter = converter_;
     for (const QString& file : inputs) {
-        pool_.start([this, backend, p, file] {
+        pool_.start([this, backend, converter, p, file] {
             if (cancel_.load()) {
                 const QString name = QFileInfo(file).fileName();
                 QMetaObject::invokeMethod(
                     this, [this, name] { onFileFinished(2, name); }, Qt::QueuedConnection);
                 return;
             }
-            const BatchResult r = processOne(backend, p, file);
+            const BatchResult r = processOne(backend, converter, p, file);
             QMetaObject::invokeMethod(
                 this, [this, state = r.state, detail = r.detail] { onFileFinished(state, detail); },
                 Qt::QueuedConnection);

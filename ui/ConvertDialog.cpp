@@ -40,6 +40,20 @@ ConvertDialog::ConvertDialog(const QStringList& files, std::shared_ptr<pw::JobQu
 
     auto* root = new QVBoxLayout(this);
 
+    // 没装/没配 LibreOffice 时，Word → PDF 这条路走不通。先在最上面说清楚，
+    // 别等用户点“开始转换”才看到一堆失败任务。
+    const bool officeOk = (jobs_ == nullptr || jobs_->officeAvailable());
+    officeNotice_ = new QLabel(this);
+    officeNotice_->setObjectName(QStringLiteral("convertOfficeNotice"));
+    officeNotice_->setWordWrap(true);
+    if (!officeOk) {
+        officeNotice_->setText(TR("没有 LibreOffice：Word/文档 转 PDF 不可用（PDF 转 Word 仍可用）。"));
+        officeNotice_->setStyleSheet(QStringLiteral("color:#C62828;"));
+    } else {
+        officeNotice_->hide();
+    }
+    root->addWidget(officeNotice_);
+
     countLabel_ = new QLabel(this);
     countLabel_->setObjectName(QStringLiteral("countLabel"));
     root->addWidget(countLabel_);
@@ -83,6 +97,11 @@ ConvertDialog::ConvertDialog(const QStringList& files, std::shared_ptr<pw::JobQu
     target_->setObjectName(QStringLiteral("formatCombo"));
     target_->addItem(TR("pdf — Word/文档 转 PDF（LibreOffice，保版式）"), QStringLiteral("pdf"));
     target_->addItem(TR("docx — PDF 转 Word（提取文字重排，版式有损）"), QStringLiteral("docx"));
+    if (!officeOk) {
+        target_->setItemText(0, TR("pdf — Word/文档 转 PDF（需要 LibreOffice，当前不可用）"));
+    }
+    // 默认方向统一为 PDF -> Word：多数用户是拿现成 PDF 要可编辑的 Word
+    target_->setCurrentIndex(1);
     fmtRow->addWidget(target_, 1);
     root->addLayout(fmtRow);
 
@@ -162,18 +181,15 @@ ConvertDialog::ConvertDialog(const QStringList& files, std::shared_ptr<pw::JobQu
 }
 
 QStringList ConvertDialog::supportedExtensions() {
-    // 与主界面「添加文件…」的过滤器保持一致；拖入时不在这张表里的文件一律忽略
-    return {QStringLiteral("pdf"), QStringLiteral("docx"), QStringLiteral("doc"),
-            QStringLiteral("odt"), QStringLiteral("rtf"), QStringLiteral("txt"),
-            QStringLiteral("xlsx"), QStringLiteral("pptx")};
+    // 与主界面「添加文件…」、批量转换共用一份清单；拖入时不在这张表里的文件一律忽略
+    return convertibleExtensions();
 }
 
 void ConvertDialog::pickFiles() {
     const QStringList known = files();
     const QString startDir = known.isEmpty() ? QString() : QFileInfo(known.first()).absolutePath();
     const QStringList paths = QFileDialog::getOpenFileNames(
-        this, TR("添加文件…"), startDir,
-        TR("文档 (*.pdf *.docx *.doc *.odt *.rtf *.txt *.xlsx *.pptx);;所有文件 (*.*)"));
+        this, TR("添加文件…"), startDir, convertibleFileFilter());
     addPaths(paths);
 }
 
@@ -255,6 +271,18 @@ void ConvertDialog::startConversion() {
 
     const QString fmt = target();
     const QString pwd = pdfPassword();
+
+    // 目标 PDF 必须有 LibreOffice：直接报错，不提交注定失败的任务
+    if (fmt == QStringLiteral("pdf") && !jobs_->officeAvailable()) {
+        QMessageBox::critical(
+            this, TR("没有 LibreOffice"),
+            TR("没有 LibreOffice，Word/文档 转 PDF 无法进行。\n\n"
+               "请先安装 LibreOffice；已安装的话，在 pdfword.ini 里加一行 "
+               "libre_office=<soffice.exe 或 LibreOffice 目录>，"
+               "或设置环境变量 PW_LIBREOFFICE_PATH。\n\n"
+               "PDF 转 Word 不需要 LibreOffice，把目标格式改成 docx 即可继续。"));
+        return;
+    }
 
     jobPct_.clear();
     skipped_ = 0;

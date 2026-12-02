@@ -63,6 +63,7 @@ private:
     DropListWidget* fileList_ = nullptr;
     QWidget* listButtons_ = nullptr;   // 添加/移除/清空三个按钮，转换时整组禁用
     QLabel* countLabel_ = nullptr;
+    QLabel* officeNotice_ = nullptr;   // 无 LibreOffice 时顶部的红字提示
     QComboBox* target_ = nullptr;
     QLineEdit* outDir_ = nullptr;
     QLineEdit* password_ = nullptr;

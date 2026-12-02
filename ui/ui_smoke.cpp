@@ -73,6 +73,7 @@
 #include "EditDialogs.h"
 #include "OcrDialog.h"
 #include "MainWindow.h"
+#include "LibreOfficeDownloader.h"
 #include "MergeDialog.h"
 #include "MetadataDialog.h"
 #include "PageEditorDialog.h"
@@ -159,6 +160,7 @@ int main(int argc, char** argv) {
         TR("抽取页面…"), TR("页面编辑…"),
         TR("元数据…"), TR("加密 / 解密…"), TR("压缩…"),
         TR("水印…"), TR("图片转 PDF…"),
+        TR("LibreOffice 下载…"),
         TR("添加文件…"), TR("清空列表"), TR("打印…"),
         TR("修改文字、图片…"), TR("注释批注…"), TR("添加超链接…"),
         TR("查找替换…"), TR("表单处理…")};
@@ -216,6 +218,20 @@ int main(int argc, char** argv) {
               TR("预发布版构建：同号正式版出现时提示切换"));
         check(!UpdateChecker::isUpgrade(pre, QStringLiteral("0.0.3")),
               TR("预发布版构建：同号预发布版不重复提示"));
+    }
+
+    // LibreOffice 下载：版本目录页解析取最大版本，安装包 URL 按官方命名规则拼
+    {
+        const QString indexHtml = QStringLiteral(
+            "<a href=\"25.8.7/\">25.8.7/</a>"
+            "<a href=\"26.2.7/\">26.2.7/</a>"
+            "<a href=\"26.8.3/\">26.8.3/</a>");
+        check(LibreOfficeDownloader::latestVersionFromIndex(indexHtml) == QStringLiteral("26.8.3"),
+              TR("LibreOffice 版本解析取最大稳定版"));
+        check(LibreOfficeDownloader::installerUrl(QStringLiteral("26.8.3"))
+                  .endsWith(QStringLiteral(
+                      "/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi")),
+              TR("LibreOffice 安装包地址拼装正确"));
     }
 
     // 视图菜单是两级：文件列表（靠左/靠右）、日志窗口（显示/隐藏）
@@ -384,20 +400,27 @@ int main(int argc, char** argv) {
     auto* format = convert->findChild<QComboBox*>(QStringLiteral("formatCombo"));
     check(format != nullptr && format->count() == 2, TR("目标格式下拉 2 项"));
     auto* summary = convert->findChild<QLabel*>(QStringLiteral("summaryLabel"));
+    auto* officeNotice = convert->findChild<QLabel*>(QStringLiteral("convertOfficeNotice"));
+    if (!converter->officeAvailable()) {
+        check(officeNotice != nullptr && officeNotice->text().contains(TR("没有 LibreOffice")),
+              TR("没有 LibreOffice 时转换窗口顶部给出提示"));
+    }
     if (summary != nullptr && convertFiles.size() == 2) {
         int pdfCount = 0;
         for (const auto& f : convertFiles) {
             if (QFileInfo(f).suffix().compare(QStringLiteral("pdf"), Qt::CaseInsensitive) == 0)
                 ++pdfCount;
         }
-        check(summary->text().contains(
-                  TR(" 转 pdf 时这 %1 个 PDF 会被跳过（它们已经是 PDF）。").arg(pdfCount)),
-              TR("默认 pdf 目标提示 PDF 会被跳过"));
-        format->setCurrentIndex(1);
+        check(format->currentData().toString() == QStringLiteral("docx"),
+              TR("转换窗口默认目标是 PDF 转 Word"));
         check(summary->text().contains(TR(" 只有 PDF 能转 docx，这 %1 个非 PDF 文件会被跳过。")
                                            .arg(convertFiles.size() - pdfCount)),
-              TR("切到 docx 时摘要跟着变"));
+              TR("默认 docx 目标提示非 PDF 会被跳过"));
         format->setCurrentIndex(0);
+        check(summary->text().contains(
+                  TR(" 转 pdf 时这 %1 个 PDF 会被跳过（它们已经是 PDF）。").arg(pdfCount)),
+              TR("切到 pdf 时摘要跟着变"));
+        format->setCurrentIndex(1);
     }
 
     // 转换窗口：列表能收拖入、有 0–100 进度条；真跑一遍 pdf -> docx，进度要能收到 100%
@@ -420,6 +443,26 @@ int main(int argc, char** argv) {
               TR("转换窗口有 0–100 的进度条"));
         if (dlgFmt != nullptr && dlgOutDir != nullptr && dlgStart != nullptr &&
             dlgProgress != nullptr && dlgStatus != nullptr) {
+            if (!converter->officeAvailable()) {
+                // 「转换」窗口也要拦：目标 pdf 时点开始应直接报「没有 LibreOffice」
+                QString boxTitle;
+                QString boxText;
+                QTimer::singleShot(0, [&] {
+                    if (auto* box = qobject_cast<QMessageBox*>(
+                            QApplication::activeModalWidget())) {
+                        boxTitle = box->windowTitle();
+                        boxText = box->text();
+                        box->accept();
+                    }
+                });
+                dlgFmt->setCurrentIndex(0);   // pdf
+                dlgOutDir->setText(convOut);
+                dlgStart->click();
+                check(boxTitle == TR("没有 LibreOffice")
+                          && boxText.contains(TR("没有 LibreOffice")),
+                      TR("转换窗口无 LibreOffice 时点开始转换直接报错"));
+                check(dlgStart->isEnabled(), TR("报错后转换窗口没有提交任务"));
+            }
             dlgFmt->setCurrentIndex(1);   // docx
             dlgOutDir->setText(convOut);
             dlgStart->click();
@@ -433,7 +476,7 @@ int main(int argc, char** argv) {
             check(dlgProgress->value() == 100, TR("转换跑完后进度条到 100%"));
             // 统计行现在是带颜色的富文本，去标签后再比文字
             const QString plain = QTextDocumentFragment::fromHtml(dlgStatus->text()).toPlainText();
-            check(plain.startsWith(TR("全部完成")), TR("转换结束后给出成功/失败统计"));
+            check(plain.startsWith(TR("全部完成：")), TR("转换结束后给出成功/失败统计"));
             const QString produced =
                 QDir(convOut).filePath(QFileInfo(sample).completeBaseName() + QStringLiteral(".docx"));
             check(QFileInfo::exists(produced), TR("转换窗口的产物写到输出目录"));
@@ -1382,11 +1425,16 @@ int main(int argc, char** argv) {
             shoot(&window, "main-window-inline-edit");
         }
 
-        // ---- 批量菜单：七类操作，线程池并行（一线程一文件），真跑真出件 ----
+        // ---- 批量菜单：八类操作（含批量转换），线程池并行（一线程一文件），真跑真出件 ----
         {
             auto* batchMenu = window.findChild<QMenu*>(QStringLiteral("menuBatch"));
-            check(batchMenu != nullptr && batchMenu->actions().size() == 7,
-                  TR("批量菜单挂着 7 个操作"));
+            int batchOps = 0;
+            if (batchMenu != nullptr) {
+                for (auto* act : batchMenu->actions()) {
+                    if (!act->isSeparator()) ++batchOps;
+                }
+            }
+            check(batchMenu != nullptr && batchOps == 8, TR("批量菜单挂着 8 个操作"));
             if (!sample.isEmpty()) {
                 const QString batchDir = QDir::temp().filePath(QStringLiteral("pdfword-batch-smoke"));
                 QDir(batchDir).removeRecursively();
@@ -1525,8 +1573,65 @@ int main(int argc, char** argv) {
 
                 // OCR：引擎可用性随系统，只要求整轮收尾、状态给出汇总
                 st = runBatch(BatchOp::Ocr, batchFiles, [](BatchDialog&) {});
-                check(st.contains(TR("成功")) && st.contains(TR("失败")),
+                check(st.startsWith(TR("全部完成：")) && st.count(TR("，")) == 2,
                       TR("批量 OCR 整轮收尾并给出汇总"));
+
+                // 批量转换：PDF -> Word 不依赖 LibreOffice，真跑一轮；无 LO 时切 PDF 目标要出提示
+                {
+                    BatchDialog convDlg(converter->pdfBackend(), converter, BatchOp::Convert,
+                                        batchFiles, nullptr);
+                    convDlg.findChild<QLineEdit*>(QStringLiteral("batchOutDir"))->setText(outRoot);
+                    auto* target = convDlg.findChild<QComboBox*>(QStringLiteral("batchConvertTarget"));
+                    auto* notice = convDlg.findChild<QLabel*>(QStringLiteral("batchConvertNotice"));
+                    auto* start = convDlg.findChild<QPushButton*>(QStringLiteral("batchStartButton"));
+                    check(target != nullptr && notice != nullptr && start != nullptr,
+                          TR("批量转换窗口有目标格式与提示行"));
+                    check(target != nullptr
+                              && target->currentData().toString() == QStringLiteral("docx"),
+                          TR("批量转换默认目标是 PDF 转 Word"));
+                    if (!converter->officeAvailable()) {
+                        target->setCurrentIndex(0);   // pdf
+                        check(notice->text().contains(TR("没有 LibreOffice")),
+                              TR("没有 LibreOffice 时批量转换切 PDF 目标给出提示"));
+                        // 点“开始”应弹「没有 LibreOffice」：定时器在模态框里把它关掉再断言
+                        QString boxTitle;
+                        QString boxText;
+                        QTimer::singleShot(0, [&] {
+                            if (auto* box = qobject_cast<QMessageBox*>(
+                                    QApplication::activeModalWidget())) {
+                                boxTitle = box->windowTitle();
+                                boxText = box->text();
+                                box->accept();
+                            }
+                        });
+                        start->click();
+                        check(boxTitle == TR("没有 LibreOffice")
+                                  && boxText.contains(TR("没有 LibreOffice")),
+                              TR("批量转换无 LibreOffice 时弹出“没有 LibreOffice”错误"));
+                        check(start->isEnabled(), TR("报错后没有启动批量转换任务"));
+                    }
+                    target->setCurrentIndex(1);       // docx：这批样本是 PDF，方向匹配
+                    QDir().mkpath(shotDir);
+                    check(convDlg.grab().save(
+                              QDir(shotDir).filePath(QStringLiteral("batch-convert-dialog.png")),
+                              "PNG"),
+                          TR("批量转换窗口截成了 batch-convert-dialog.png"));
+                    start->click();
+                    QElapsedTimer timer;
+                    timer.start();
+                    while (!start->isEnabled() && timer.elapsed() < 180000) {
+                        QApplication::processEvents(QEventLoop::AllEvents, 20);
+                        QThread::msleep(10);
+                    }
+                    check(start->isEnabled(), TR("批量转换在超时前收尾"));
+                    const QString status = QTextDocumentFragment::fromHtml(
+                                               convDlg.findChild<QLabel*>(QStringLiteral("batchStatus"))->text())
+                                               .toPlainText();
+                    std::printf("batch convert status: %s\n", status.toUtf8().constData());
+                    check(status == allOk, TR("批量转换 PDF -> Word 3 个文件全部成功"));
+                    check(QFileInfo::exists(outRoot + QStringLiteral("/b1.docx")),
+                          TR("批量转换出件 b1.docx 存在"));
+                }
             }
         }
 

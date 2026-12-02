@@ -28,6 +28,7 @@ class QSplitter;
 class QTreeWidget;
 class QTreeWidgetItem;
 class PdfViewWidget;
+class LibreOfficeDownloader;
 
 // 界面层只做三件事：收文件、显示预览、把任务丢给 core 的 JobQueue / PdfBackend。
 // 所有格式转换/PDF 处理逻辑都在 core，界面里不出现任何业务判断。
@@ -82,7 +83,7 @@ private slots:
     void openWatermark();
     void openImageToPdf();
     void openOcr();
-    // 「批量」菜单：op 取 BatchOp 的整数值（见 BatchDialog.h），七类操作共用一个批量窗口
+    // 「批量」菜单：op 取 BatchOp 的整数值（见 BatchDialog.h），八类操作共用一个批量窗口
     void openBatch(int op);
     // 编辑与批注：5 个子功能，各开一个窗口
     void openTextImage();
@@ -92,6 +93,8 @@ private slots:
     void openForm();
     void showCapabilityReport();
     void showAboutDialog();
+    // 帮助 → LibreOffice 下载：查官网最新稳定版、下载 MSI，完成后询问是否安装
+    void downloadLibreOffice();
     // 打印：开打印窗口（打印机能力 + 实时预览 + 页码/份数/缩放），打印当前预览的 PDF
     void printPdf();
     // 检查更新：interactive=false 是启动时的静默检查（没新版本就不吭声）
@@ -212,6 +215,8 @@ private:
     QPointer<QDialog> editDialog_;
     // GitHub Releases 的版本检查器（启动时静默查一次 + 帮助菜单手动查）
     UpdateChecker* updater_ = nullptr;
+    // 正在进行的 LibreOffice 下载（parent 是主窗口，结束/失败后清空）
+    LibreOfficeDownloader* loDownloader_ = nullptr;
     // 本次检查是不是用户手动点的：自动检查要跳过"忽略此版本"
     bool updatePromptInteractive_ = false;
     // 「启动时自动检查更新」勾选项（点过「永不再提示」后会变成未勾选）
