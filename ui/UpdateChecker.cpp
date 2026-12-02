@@ -143,7 +143,7 @@ QString UpdateChecker::currentVersion() {
 #ifdef PDFWORD_APP_VERSION
     return QStringLiteral(PDFWORD_APP_VERSION);
 #else
-    return QStringLiteral("0.0.5");
+    return QStringLiteral("0.0.12");
 #endif
 }
 
