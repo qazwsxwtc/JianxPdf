@@ -37,7 +37,7 @@ void printUsage() {
         "  pdfword text <file.pdf> <page(1-based)>\n"
         "  pdfword render <file.pdf> <page> [--zoom 1.5] [--out out.bmp]\n"
         "  pdfword merge <out.pdf> <in1.pdf> <in2.pdf> ...\n"
-        "  pdfword split <file.pdf> <out-dir> <pages-per-file>\n"
+        "  pdfword split <file.pdf> <out-dir> <pages-per-file>     （加密件追加 --password）\n"
         "  pdfword extract <in.pdf> <out.pdf> <pages e.g. 1-3,5,8-10>\n"
         "  pdfword pages <in.pdf> <out.pdf> <pages>        按给定顺序重排（可重复页）\n"
         "  pdfword delete <in.pdf> <out.pdf> <pages>       删除这些页\n"
@@ -1226,7 +1226,7 @@ int dispatch(const std::string& cmd, std::vector<std::string>& args) {
     if (cmd == "split" && args.size() >= 3) {
         Config cfg = loadConfig(gSelf);
         Converter converter(cfg);
-        Status st = converter.pdfBackend()->split(args[0], args[1], std::stoi(args[2]));
+        Status st = converter.pdfBackend()->split(args[0], args[1], std::stoi(args[2]), gPassword);
         if (!st.ok()) {
             std::cerr << st.toString() << "\n";
             return static_cast<int>(st.code());

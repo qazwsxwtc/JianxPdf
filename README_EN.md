@@ -853,6 +853,7 @@ To try the PDF features (info / render / merge / split / watermark) point the pa
 .\build\msvc-x64\bin\pdfword_cli.exe render .\a.pdf 1 --zoom 2.0 --out page1.bmp
 .\build\msvc-x64\bin\pdfword_cli.exe merge out.pdf 1.pdf 2.pdf
 .\build\msvc-x64\bin\pdfword_cli.exe split big.pdf outdir 2
+.\build\msvc-x64\bin\pdfword_cli.exe split enc.pdf outdir 2 --password 888888   # encrypted source
 .\build\msvc-x64\bin\pdfword_cli.exe extract big.pdf picked.pdf "1-3,5,8-10"
 .\build\msvc-x64\bin\pdfword_cli.exe pages big.pdf reordered.pdf "3,1,2"
 .\build\msvc-x64\bin\pdfword_cli.exe delete big.pdf trimmed.pdf "2,4-6"

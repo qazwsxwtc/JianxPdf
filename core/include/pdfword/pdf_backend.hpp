@@ -56,7 +56,9 @@ public:
 
     // 文档级操作：合并 / 拆分 / 抽取页面 / 水印。都通过「重写到新 PDF」实现，不改源文件。
     virtual Status merge(const std::vector<fs::path>& inputs, const fs::path& output) = 0;
-    virtual Status split(const fs::path& input, const fs::path& outDir, int pagesPerFile) = 0;
+    // 按页数拆成多个 PDF。password 是加密源文件的打开密码，未加密留空。
+    virtual Status split(const fs::path& input, const fs::path& outDir, int pagesPerFile,
+                         const std::string& password = std::string()) = 0;
     // 抽取指定页另存为新 PDF。pages 是 0 基索引，按传入顺序排版（不是升序也行，用于重排）。
     virtual Status extract(const fs::path& input, const fs::path& output, const std::vector<int>& pages,
                            const std::string& password = std::string()) = 0;

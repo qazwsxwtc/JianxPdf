@@ -94,7 +94,7 @@ BatchResult processOne(const std::shared_ptr<pw::IPdfBackend>& backend, const Ba
         case BatchOp::Split: {
             // 每个源文件一个子文件夹，多个同名 PDF 也不会互相覆盖
             const QString sub = p.outDir + QLatin1Char('/') + stem + TR("_拆分");
-            const pw::Status st = backend->split(src, toFs(sub), p.pagesPerFile);
+            const pw::Status st = backend->split(src, toFs(sub), p.pagesPerFile, p.srcPwd);
             if (!st.ok()) return fail(file, st);
             return {0, TR("已拆分 %1（每 %2 页一个文件）-> %3")
                            .arg(QFileInfo(file).fileName())
@@ -308,12 +308,27 @@ BatchDialog::BatchDialog(std::shared_ptr<pw::IPdfBackend> backend, BatchOp op,
     outRow->addWidget(outBrowse);
     commonForm->addRow(TR("输出目录"), outRow);
 
+    // 源文件的打开密码：所有操作都要先打开源文件，所以这一行始终存在。
+    // 注意必须真的 addRow 进布局——只 new 出来不给父布局，Qt 会把它摆在窗口左上角盖住提示文字。
     srcPassword_ = new QLineEdit(this);
     srcPassword_->setObjectName(QStringLiteral("batchSrcPassword"));
     srcPassword_->setEchoMode(QLineEdit::Password);
-    srcPassword_->setPlaceholderText(TR("源文件已加密时填这里，未加密留空"));
-    if (op_ != BatchOp::Split) {
-        commonForm->addRow(TR("源文件打开密码（可选）"), srcPassword_);
+    srcPassword_->setClearButtonEnabled(true);
+    srcPassword_->setPlaceholderText(TR("未加密请留空"));
+    srcPassword_->setToolTip(
+        TR("只用于打开已加密的源文件，不会写进输出文件。批量里加密与未加密混放也可以：留空时加密文件按失败记入日志。"));
+    commonForm->addRow(TR("源文件打开密码（可选）"), srcPassword_);
+    // 文字水印的接口没有 password 参数，此时源文件必须先解密；灰掉并说明，免得填了白填
+    if (op_ == BatchOp::Watermark) {
+        const auto syncPwd = [this] {
+            const bool image = wmMode_->currentData().toBool();
+            srcPassword_->setEnabled(image);
+            srcPassword_->setToolTip(image
+                ? TR("只用于打开已加密的源文件，不会写进输出文件。")
+                : TR("文字水印要先把源文件解密（或用图片水印模式）。"));
+        };
+        connect(wmMode_, &QComboBox::currentIndexChanged, this, syncPwd);
+        syncPwd();
     }
     root->addLayout(commonForm);
     connect(outBrowse, &QPushButton::clicked, this, &BatchDialog::pickOutputDir);
@@ -608,7 +623,10 @@ void BatchDialog::setBusy(bool busy) {
     listButtons_->setEnabled(!busy);
     paramsArea_->setEnabled(!busy);
     outDir_->setEnabled(!busy);
-    srcPassword_->setEnabled(!busy);
+    // 文字水印用不到源文件密码，跑完一轮也别把它自己重新点亮
+    srcPassword_->setEnabled(!busy
+                             && (op_ != BatchOp::Watermark
+                                 || wmMode_->currentData().toBool()));
     startBtn_->setEnabled(!busy);
     cancelBtn_->setEnabled(busy);
 }
@@ -795,4 +813,10 @@ void BatchDialog::onFileFinished(int state, const QString& detail) {
                         .arg(okCount_)
                         .arg(failCount_)
                         .arg(skipCount_));
+    // 失败里混着“需要密码”时直接指路，省得用户对着日志猜原因
+    if (failCount_ > 0 && srcPassword_->text().isEmpty()
+        && logView_->toPlainText().contains(TR("文档已加密，需要密码"))) {
+        logView_->appendPlainText(
+            TR("提示：有文件因为已加密没打开，在“源文件打开密码”里填一次密码再跑即可。"));
+    }
 }

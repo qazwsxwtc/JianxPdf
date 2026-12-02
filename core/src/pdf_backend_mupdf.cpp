@@ -55,6 +55,21 @@ static pdf_document* openPdfDocU8(fz_context* ctx, const fs::path& p) {
 #endif
 }
 
+// 加密文档的就地认证：password 为空报“需要密码”，密码不对报“密码错误”。
+// 用 pdf 层的 needs/authenticate，fz 层的 needs_password 认证成功后仍可能为真，不能拿来判断。
+// 返回 false 时 why 里是可直接展示的原因，调用方按自己的 failed/msg 风格处理。
+static bool authenticatePdf(fz_context* ctx, pdf_document* doc, const std::string& password,
+                            std::string* why) {
+    if (pdf_needs_password(ctx, doc) == 0) return true;
+    if (password.empty()) {
+        *why = pw::i18n::t("文档已加密，需要密码");
+        return false;
+    }
+    if (pdf_authenticate_password(ctx, doc, password.c_str()) != 0) return true;
+    *why = pw::i18n::t("文档已加密，密码错误");
+    return false;
+}
+
 static fz_document* openAnyDocU8(fz_context* ctx, const fs::path& p) {
 #ifdef _WIN32
     fz_stream* stm = fz_open_file_w(ctx, fsPathLong(p).wstring().c_str());
@@ -332,7 +347,8 @@ pdf_obj* addOpsStream(fz_context* ctx, pdf_document* doc, const std::string& ops
 // 走 fz_document_writer("pdf") 的“重绘 + 蒸馏”路径会丢 image mask（透明通道），
 // 而且慢得多——这是 MuPDF 自身 pdf 设备的限制，graft 绕开了它。
 Status writeGraftedRange(fz_context* ctx, const std::vector<fs::path>& inputs, const fs::path& output,
-                         int firstPageGlobal, int pageCount) {
+                         int firstPageGlobal, int pageCount,
+                         const std::string& password = std::string()) {
     char msg[512] = {0};
     bool failed = false;
     int skipped = firstPageGlobal;
@@ -359,6 +375,14 @@ Status writeGraftedRange(fz_context* ctx, const std::vector<fs::path>& inputs, c
         }
         if (failed || src == nullptr) {
             if (src != nullptr) pdf_drop_document(ctx, src);
+            break;
+        }
+
+        std::string why;
+        if (!authenticatePdf(ctx, src, password, &why)) {
+            std::snprintf(msg, sizeof(msg), "%s", why.c_str());
+            pdf_drop_document(ctx, src);
+            failed = true;
             break;
         }
 
@@ -3929,27 +3953,39 @@ public:
         });
     }
 
-    Status split(const fs::path& input, const fs::path& outDir, int pagesPerFile) override {
+    Status split(const fs::path& input, const fs::path& outDir, int pagesPerFile,
+                 const std::string& password) override {
         if (pagesPerFile <= 0) return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("pagesPerFile 必须 > 0"));
         std::error_code ec;
         fs::create_directories(outDir, ec);
         return withContext([&](fz_context* ctx) -> Status {
-            fz_document* doc = nullptr;
+            pdf_document* doc = nullptr;
             char msg[512] = {0};
             bool failed = false;
-            fz_try(ctx) { doc = openAnyDocU8(ctx, input); }
+            int total = 0;
+            std::string why;
+            fz_try(ctx) { doc = openPdfDocU8(ctx, input); }
             fz_catch(ctx) {
                 std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
                 failed = true;
             }
-            if (failed || doc == nullptr) {
-                if (doc != nullptr) fz_drop_document(ctx, doc);
-                return Status::error(ErrorCode::IoError, msg);
+            if (!failed && doc == nullptr) {
+                std::snprintf(msg, sizeof(msg), "%s", pw::i18n::t("无法打开源 PDF"));
+                failed = true;
             }
-            int total = 0;
-            fz_try(ctx) { total = fz_count_pages(ctx, doc); }
-            fz_catch(ctx) { failed = true; }
-            fz_drop_document(ctx, doc);
+            // 加密件：密码为空报“需要密码”，密码不对报“密码错误”，都在读页数之前说清楚
+            if (!failed && !authenticatePdf(ctx, doc, password, &why)) {
+                std::snprintf(msg, sizeof(msg), "%s", why.c_str());
+                failed = true;
+            }
+            if (!failed) {
+                fz_try(ctx) { total = pdf_count_pages(ctx, doc); }
+                fz_catch(ctx) {
+                    std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+                    failed = true;
+                }
+            }
+            if (doc != nullptr) pdf_drop_document(ctx, doc);
             if (failed) return Status::error(ErrorCode::IoError, msg);
 
             std::string stem = fsUtf8(input.stem());
@@ -3957,7 +3993,7 @@ public:
                 int count = std::min(pagesPerFile, total - start);
                 fs::path out = outDir / (stem + "_p" + std::to_string(start + 1) + "-" +
                                          std::to_string(start + count) + ".pdf");
-                Status st = writeGraftedRange(ctx, {input}, out, start, count);
+                Status st = writeGraftedRange(ctx, {input}, out, start, count, password);
                 if (!st.ok()) return st;
             }
             return Status::success();

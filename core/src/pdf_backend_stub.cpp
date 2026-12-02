@@ -44,7 +44,7 @@ public:
     Status merge(const std::vector<fs::path>&, const fs::path&) override {
         return Status::error(ErrorCode::BackendMissing, unavailableReason());
     }
-    Status split(const fs::path&, const fs::path&, int) override {
+    Status split(const fs::path&, const fs::path&, int, const std::string&) override {
         return Status::error(ErrorCode::BackendMissing, unavailableReason());
     }
     Status extract(const fs::path&, const fs::path&, const std::vector<int>&,

@@ -1428,6 +1428,46 @@ int main(int argc, char** argv) {
                 };
                 const QString allOk = TR("全部完成：成功 %1，失败 %2，跳过 %3").arg(3).arg(0).arg(0);
 
+                // 「源文件打开密码」必须真的排进布局：曾经只 new 不 addRow，控件会浮在窗口左上角盖住说明文字
+                {
+                    BatchDialog layoutDlg(converter->pdfBackend(), BatchOp::Split, batchFiles, nullptr);
+                    layoutDlg.show();
+                    QApplication::processEvents(QEventLoop::AllEvents, 20);
+                    auto* pwd = layoutDlg.findChild<QLineEdit*>(QStringLiteral("batchSrcPassword"));
+                    auto* fileList = layoutDlg.findChild<QListWidget*>(QStringLiteral("batchFileList"));
+                    check(pwd != nullptr && pwd->isVisibleTo(&layoutDlg), TR("批量窗口有源文件密码框"));
+                    const int pwdTop =
+                        pwd != nullptr ? pwd->mapTo(&layoutDlg, QPoint(0, 0)).y() : -1;
+                    const int listBottom =
+                        fileList != nullptr
+                            ? fileList->mapTo(&layoutDlg, QPoint(0, fileList->height())).y()
+                            : 0;
+                    std::printf("batch pwd top=%d, list bottom=%d\n", pwdTop, listBottom);
+                    check(pwdTop > listBottom,
+                          TR("源文件密码框排在文件列表下方，没有压在顶部说明文字上"));
+                    QDir().mkpath(shotDir);
+                    const QString shot =
+                        QDir(shotDir).filePath(QStringLiteral("batch-split-dialog.png"));
+                    check(layoutDlg.grab().save(shot, "PNG"), TR("批量拆分窗口截成了 batch-split-dialog.png"));
+                }
+
+                // 加密源文件：填上「源文件打开密码」后批量拆分应当成功（拆分以前拿不到密码，加密件必然失败）
+                {
+                    const QString encCopy = batchDir + QStringLiteral("/b1-enc.pdf");
+                    const auto encSt = converter->pdfBackend()->encrypt(
+                        pw::fsPath(batchFiles.first().toUtf8().toStdString()),
+                        pw::fsPath(encCopy.toUtf8().toStdString()), "s3cret", "", 0, "");
+                    check(encSt.ok(), TR("批量冒烟造出了一份加密样本"));
+                    const QString encStatus = runBatch(
+                        BatchOp::Split, {encCopy},
+                        [](BatchDialog& d) {
+                            d.findChild<QLineEdit*>(QStringLiteral("batchSrcPassword"))
+                                ->setText(QStringLiteral("s3cret"));
+                        });
+                    check(encStatus == TR("全部完成：成功 %1，失败 %2，跳过 %3").arg(1).arg(0).arg(0),
+                          TR("加密源文件的批量拆分全部成功"));
+                }
+
                 // 拆分：每个源文件一个子文件夹
                 QString st = runBatch(BatchOp::Split, batchFiles, [](BatchDialog& d) {
                     d.findChild<QSpinBox*>(QStringLiteral("batchPagesPerFile"))->setValue(1);
