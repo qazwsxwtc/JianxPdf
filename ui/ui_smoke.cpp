@@ -249,8 +249,8 @@ int main(int argc, char** argv) {
         check(!settings.value(QStringLiteral("update/neverCheck")).toBool(),
               TR("重新勾上会撤掉 INI 里的“永不再提示”标记"));
     }
-    check(QString::fromLatin1(JIANXPDF_APP_VERSION) == QStringLiteral("0.0.12"),
-          TR("关于窗口写的版本号是 0.0.12"));
+    check(QString::fromLatin1(JIANXPDF_APP_VERSION) == QStringLiteral("1.0.0"),
+          TR("关于窗口写的版本号是 1.0.0"));
 
     // 版本检查只比版本号、不比字符串：v 前缀要忽略，"0.0.10" 要大于 "0.0.9"
     check(UpdateChecker::isNewer(QStringLiteral("v0.0.4"), QStringLiteral("0.0.3")),

@@ -911,7 +911,7 @@ const Entry kEntries[] = {
     {"“启动时自动检查更新”是可勾选项", "“Check for updates at startup” is a checkable action"},
     {"关掉“启动时自动检查更新”会写进 INI（重启后不再自动提示）", "unchecking “Check for updates at startup” is persisted to INI (no auto prompt after restart)"},
     {"重新勾上会撤掉 INI 里的“永不再提示”标记", "checking it again clears the “never remind me” flag in INI"},
-    {"关于窗口写的版本号是 0.0.12", "the About window shows version 0.0.12"},
+    {"关于窗口写的版本号是 1.0.0", "the About window shows version 1.0.0"},
     {"已关闭更新提示，可在「帮助 → 启动时自动检查更新」重新打开", "Update prompts turned off; re-enable via “Help → Check for updates at startup”"},
     {"连不上 GitHub，本次先不检查更新，稍后会在随机时间自动重试（%1）。", "GitHub is unreachable; skipping this check and retrying at a random later time (%1)."},
     {"打不开浏览器，请手动访问：%1", "Could not open a browser; please visit: %1"},

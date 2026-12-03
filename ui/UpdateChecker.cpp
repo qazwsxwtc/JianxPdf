@@ -143,7 +143,7 @@ QString UpdateChecker::currentVersion() {
 #ifdef JIANXPDF_APP_VERSION
     return QStringLiteral(JIANXPDF_APP_VERSION);
 #else
-    return QStringLiteral("0.0.12");
+    return QStringLiteral("1.0.0");
 #endif
 }
 

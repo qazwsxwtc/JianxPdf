@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 # 产品名 JianxPdf；界面产物文件名是 JianxPdf.exe（target 名仍为 jianxpdf_ui，避免动脚本与 web 壳）
-project(JianxPdf VERSION 0.0.12 LANGUAGES CXX)
+project(JianxPdf VERSION 1.0.0 LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
 # 顶层开关。core 永远不依赖 Qt，所以即使不装 Qt 也能单独构建 CLI / C 库。

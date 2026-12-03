@@ -1,6 +1,6 @@
 ﻿; 简牍Pdf 安装包脚本（Inno Setup 6.7.3）
 ; 用法：ISCC.exe packaging\JianxPdf.iss
-; 产物：dist\JianxPdf-0.0.12-win64-setup.exe
+; 产物：dist\JianxPdf-1.0.0-win64-setup.exe
 ;
 ; 默认装到 %LOCALAPPDATA%\Programs\JianxPdf（PrivilegesRequired=lowest，不弹 UAC）。
 ; 要改成装进 Program Files，把 PrivilegesRequired 改成 admin 即可。
@@ -10,7 +10,7 @@
 
 #define MyAppName "JianxPdf"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.0.12"
+  #define MyAppVersion "1.0.0"
 #endif
 #define MyAppPublisher "wangtc"
 #define MyAppExeName "JianxPdf.exe"
@@ -31,7 +31,7 @@ OutputBaseFilename=JianxPdf-{#MyAppVersion}-win64-setup
 SetupIconFile=..\ui\resources\JianxPdf.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={cm:AppDisplayName} {#MyAppVersion}
-VersionInfoVersion=0.0.12.0
+VersionInfoVersion=1.0.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} installer
 VersionInfoProductName={#MyAppName}

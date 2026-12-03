@@ -367,7 +367,7 @@ form-dialog` **二十六张图**可以直接打开看布局，
 | 视图(&V) | **两级子菜单**：`文件列表 ▸`（显示文件列表 / 隐藏文件列表 ‖ 靠左 / 靠右）+ `日志窗口 ▸`（显示 / 隐藏）+ `书签目录 ▸`（显示书签目录 / 隐藏书签目录）+ `缩放 ▸`（放大一档 / 缩小一档 ‖ 适应宽度 / 适应窗口 / 实际大小 100%） | 文件面板显隐与停靠位置（也可直接把面板拖成浮动窗口）；日志窗口显隐；书签面板显隐；缩放与适应 |
 | 帮助(&H) | 能力报告 | 弹出后端 / LibreOffice / OCR 诊断（LibreOffice 版本取自缓存，还没转换过就写"未检测"） |
 | 帮助(&H) | LibreOffice 下载… | 从 LibreOffice 官网查最新稳定版，下载 Windows x64 安装包（MSI）到「下载」目录；完成后询问是否立即安装 |
-| 帮助(&H) | 关于 简牍Pdf… | 简介 + 版本号（取自 `project(JianxPdf VERSION …)`，现为 0.0.12）+ 联系人 / 邮箱（邮箱可点，走默认邮件客户端） |
+| 帮助(&H) | 关于 简牍Pdf… | 简介 + 版本号（取自 `project(JianxPdf VERSION …)`，现为 1.0.0）+ 联系人 / 邮箱（邮箱可点，走默认邮件客户端） |
 
 **PDF 工具菜单项**
 
@@ -660,7 +660,7 @@ pwsh -File packaging\build-installer.ps1
 
 | 产物 | 内容 | 用途 |
 | --- | --- | --- |
-| `dist\JianxPdf-<ver>-win64-portable.zip` | 主程序 + 运行库（目录结构原样） | 绿色版，解压双击 `JianxPdf.exe` 就能用 |
+| `dist\JianxPdf-<ver>-win64-portable.7z` | 主程序 + 运行库（目录结构原样） | 绿色版，解压双击 `JianxPdf.exe` 就能用（7z 压缩；机器上没有 7-Zip 时会自动回退成 zip） |
 | `dist\JianxPdf-<ver>-win64-setup.exe` | Inno Setup 编译的单文件安装包 | 常规安装：向导、开始菜单 / 桌面快捷方式、卸载项 |
 
 细节：
@@ -675,11 +675,11 @@ pwsh -File packaging\build-installer.ps1
 - 安装界面中英双语（`packaging\langs\ChineseSimplified.isl` 是 Inno 官方仓库的翻译，
   安装时按系统语言自动选）。
 - 安装包图标用 `ui\resources\JianxPdf.ico`，和程序图标同一个。
-- 只重编安装包、跳过 zip：`pwsh -File packaging\build-installer.ps1 -SkipPortable`。
+- 只重编安装包、跳过便携包：`pwsh -File packaging\build-installer.ps1 -SkipPortable`。
 - 静默装到指定目录（自测用）：
 
   ```powershell
-  .\dist\JianxPdf-0.0.12-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
+  .\dist\JianxPdf-1.0.0-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
   ```
 
 ### PDF 关联：右键「打开方式」里出现 简牍Pdf
