@@ -6,7 +6,7 @@
 #include <memory>
 #include <vector>
 
-#include "jianpdf/pdf_backend.hpp"
+#include "jianxpdf/pdf_backend.hpp"
 
 class QComboBox;
 class QLabel;

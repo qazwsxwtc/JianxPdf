@@ -5,22 +5,22 @@
 )
 
 # 一条命令出两个东西：
-#   1) dist\JianPdf-<ver>-win64-portable.zip   便携版（解压即用）
-#   2) dist\JianPdf-<ver>-win64-setup.exe      安装包（Inno Setup 编译 packaging\JianPdf.iss）
+#   1) dist\JianxPdf-<ver>-win64-portable.zip   便携版（解压即用）
+#   2) dist\JianxPdf-<ver>-win64-setup.exe      安装包（Inno Setup 编译 packaging\JianxPdf.iss）
 #
 # 依赖：publish\ 已由 windeployqt 部署过；本机装有 Inno Setup 6（ISCC.exe）。
 
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $Root 'publish'
-$exe = Join-Path $src 'JianPdf.exe'
+$exe = Join-Path $src 'JianxPdf.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
-    throw "找不到 $exe —— 先构建 jianpdf_ui，再 windeployqt 部署到 publish\"
+    throw "找不到 $exe —— 先构建 jianxpdf_ui，再 windeployqt 部署到 publish\"
 }
 
 # 版本号默认取 CMakeLists 的 project(VERSION)，保证安装包与「关于」窗口一致
 if (-not $Version) {
     $cmake = Get-Content -LiteralPath (Join-Path $Root 'CMakeLists.txt') -Raw
-    if ($cmake -match 'project\s*\(\s*JianPdf\s+VERSION\s+([0-9.]+)') { $Version = $Matches[1] }
+    if ($cmake -match 'project\s*\(\s*JianxPdf\s+VERSION\s+([0-9.]+)') { $Version = $Matches[1] }
     else { $Version = '0.0.1' }
 }
 Write-Host "版本: $Version" -ForegroundColor Cyan
@@ -32,7 +32,7 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $appStage = Join-Path $Root 'packaging\_app'
 
 # OpenSSL 运行库：数字签名靠它，windeployqt 不认识这个依赖。
-# 缺了 libcrypto-*.dll，JianPdf.exe 一启动就会报"找不到 DLL"，所以打包前在这里兜住。
+# 缺了 libcrypto-*.dll，JianxPdf.exe 一启动就会报"找不到 DLL"，所以打包前在这里兜住。
 $crypto = Get-ChildItem -LiteralPath $src -Recurse -File -Filter 'libcrypto-*.dll' -ErrorAction SilentlyContinue |
     Select-Object -First 1
 if (-not $crypto) {
@@ -58,7 +58,7 @@ if ($crypto) {
 
 if (Test-Path -LiteralPath $appStage) { Remove-Item -LiteralPath $appStage -Recurse -Force }
 Write-Host "收集运行文件 ..."
-$exclude = @('JianPdf-cli.exe', 'JianPdf.dll', 'pw_ctx_check.txt')
+$exclude = @('JianxPdf-cli.exe', 'JianxPdf.dll', 'pw_ctx_check.txt')
 Get-ChildItem -LiteralPath $src -Recurse -File | Where-Object { $exclude -notcontains $_.Name } | ForEach-Object {
     $rel = $_.FullName.Substring($src.Length).TrimStart('\')
     $dst = Join-Path $appStage $rel
@@ -70,7 +70,7 @@ $appMb = [math]::Round(((Get-ChildItem -LiteralPath $appStage -Recurse -File | M
 Write-Host "  $appStage  ($appMb MB)"
 
 # ---------- 1) 便携 zip ----------
-$zip = Join-Path $dist "JianPdf-$Version-win64-portable.zip"
+$zip = Join-Path $dist "JianxPdf-$Version-win64-portable.zip"
 if (-not $SkipPortable) {
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Write-Host "打包便携版 ..."
@@ -89,8 +89,8 @@ $isccCandidates = @(
 $iscc = $isccCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $iscc) { throw "没找到 ISCC.exe —— 先安装 Inno Setup 6" }
 
-$iss = Join-Path $Root 'packaging\JianPdf.iss'
-$setup = Join-Path $dist "JianPdf-$Version-win64-setup.exe"
+$iss = Join-Path $Root 'packaging\JianxPdf.iss'
+$setup = Join-Path $dist "JianxPdf-$Version-win64-setup.exe"
 if (Test-Path -LiteralPath $setup) { Remove-Item -LiteralPath $setup -Force }
 
 Write-Host "用 Inno Setup 编译安装包（ISCC: $iscc）..."

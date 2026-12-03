@@ -16,7 +16,7 @@
 #include <QVBoxLayout>
 
 #include "DialogCommon.h"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/path_util.hpp"
 
 MetadataDialog::MetadataDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& source,
                                QWidget* parent)

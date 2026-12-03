@@ -19,9 +19,9 @@ $cmakeArgs = @(
     "-G", "Visual Studio 17 2022",
     "-A", "x64",
     "-DCMAKE_PREFIX_PATH=$QtRoot",
-    "-DJIANPDF_WITH_MUPDF=$(if ($WithMuPdf) { 'ON' } else { 'OFF' })"
+    "-DJIANXPDF_WITH_MUPDF=$(if ($WithMuPdf) { 'ON' } else { 'OFF' })"
 )
-if ($MuPdfRoot) { $cmakeArgs += "-DJIANPDF_MUPDF_ROOT=$MuPdfRoot" }
+if ($MuPdfRoot) { $cmakeArgs += "-DJIANXPDF_MUPDF_ROOT=$MuPdfRoot" }
 if ($VcpkgToolchain) { $cmakeArgs += "-DCMAKE_TOOLCHAIN_FILE=$VcpkgToolchain" }
 
 Write-Host "== configure ==" -ForegroundColor Cyan
@@ -40,6 +40,6 @@ Write-Host "`n产物目录: $bin" -ForegroundColor Green
 Get-ChildItem -LiteralPath $bin -File | Select-Object Name, Length | Format-Table -AutoSize
 
 Write-Host "下一步：" -ForegroundColor Yellow
-Write-Host "  1) 把 $bin\JianPdf.ini.example 复制成 JianPdf.ini，填 libre_office 路径（见 docs/DEPENDENCIES.md）"
-Write-Host "  2) $bin\JianPdf-cli.exe doctor"
-Write-Host "  3) windeployqt 部署 Qt 运行库后再双击 $bin\JianPdf.exe"
+Write-Host "  1) 把 $bin\JianxPdf.ini.example 复制成 JianxPdf.ini，填 libre_office 路径（见 docs/DEPENDENCIES.md）"
+Write-Host "  2) $bin\JianxPdf-cli.exe doctor"
+Write-Host "  3) windeployqt 部署 Qt 运行库后再双击 $bin\JianxPdf.exe"

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <RCC version="1.0">
     <qresource prefix="/icons">
-        <file alias="JianPdf.png">JianPdf.png</file>
-        <file alias="JianPdf.ico">JianPdf.ico</file>
+        <file alias="JianxPdf.png">JianxPdf.png</file>
+        <file alias="JianxPdf.ico">JianxPdf.ico</file>
     </qresource>
 </RCC>

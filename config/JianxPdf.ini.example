@@ -1,5 +1,5 @@
-; 简牍Pdf 配置示例（配置文件名 JianPdf.ini）
- ; 用法：复制为 JianPdf.ini，放到 JianPdf.exe / JianPdf-cli.exe 同目录。
+; 简牍Pdf 配置示例（配置文件名 JianxPdf.ini）
+ ; 用法：复制为 JianxPdf.ini，放到 JianxPdf.exe / JianxPdf-cli.exe 同目录。
 ; 查找优先级：显式传入 > 环境变量 > exe 同目录 ini > 注册表 > 常见安装目录 > PATH
 
 ; LibreOffice headless 入口，可写 exe 绝对路径，也可只写便携目录
@@ -9,7 +9,7 @@ libre_office = D:/Portable/LibreOffice/program/soffice.exe
 ; 便携/解压版 MuPDF 动态库目录（仅当以动态链接方式集成 MuPDF 时需要）
 mupdf_dir =
 
-; 工作目录（隔离 profile、临时输出都放这里）；留空 = %LOCALAPPDATA%/JianPdf/work
+; 工作目录（隔离 profile、临时输出都放这里）；留空 = %LOCALAPPDATA%/JianxPdf/work
 ; 注意：旧版本用的是 %LOCALAPPDATA%/Pdf-Toolkit/work，改名后不会自动搬过去（旧目录留着不删）
 work_dir =
 

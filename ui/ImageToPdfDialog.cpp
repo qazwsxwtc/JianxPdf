@@ -21,7 +21,7 @@
 
 #include "DialogCommon.h"
 #include "DropListWidget.h"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/path_util.hpp"
 
 ImageToPdfDialog::ImageToPdfDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& suggestedDir,
                                    QWidget* parent)

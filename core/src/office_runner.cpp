@@ -1,5 +1,5 @@
-#include "jianpdf/office_runner.hpp"
-#include "jianpdf/i18n.hpp"
+#include "jianxpdf/office_runner.hpp"
+#include "jianxpdf/i18n.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/path_util.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX

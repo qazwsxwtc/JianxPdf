@@ -1,7 +1,7 @@
-# JianPdf
+# JianxPdf
 
 <p align="center">
-  <img src="ui/resources/JianPdf.png" width="128" alt="JianPdf logo">
+  <img src="ui/resources/JianxPdf.png" width="128" alt="JianxPdf logo">
 </p>
 
 **English** | [简体中文](README.md)
@@ -10,29 +10,29 @@ A PDF / Word conversion and preview tool built with C++ and Qt. **All the capabi
 `core`, which is isolated from Qt**; Qt only draws the UI, and the same pipeline is also exposed
 through a CLI and a C ABI so a web shell can be dropped on top later.
 
-> The Chinese name is **简牍Pdf** and the English name is **JianPdf**. Every identifier uses the
-> same name: the GUI `JianPdf.exe`, the CLI `JianPdf-cli.exe`, the C ABI `JianPdf.dll`, the
-> header directory `jianpdf/`, the CMake options `JIANPDF_*`, the build targets `jianpdf_*`,
-> the config `JianPdf.ini` and the environment variables `JIANPDF_*`. Only the repo directory on
+> The Chinese name is **简牍Pdf** and the English name is **JianxPdf**. Every identifier uses the
+> same name: the GUI `JianxPdf.exe`, the CLI `JianxPdf-cli.exe`, the C ABI `JianxPdf.dll`, the
+> header directory `jianxpdf/`, the CMake options `JIANXPDF_*`, the build targets `jianxpdf_*`,
+> the config `JianxPdf.ini` and the environment variables `JIANXPDF_*`. Only the repo directory on
 > disk is still `D:\media\pdfword` (the build scripts default to it).
 
 ```
 pdfword/
 ├── core/           pure C++17, no Qt, no third-party libs (MuPDF optional)
-│   ├── include/jianpdf/    public headers (result / config / pdf_backend / converter / job ...)
+│   ├── include/jianxpdf/    public headers (result / config / pdf_backend / converter / job ...)
 │   ├── src/                implementation (LibreOffice call, OOXML writing, PDF backend, OCR engine)
-│   └── capi/               stable C ABI (JianPdf.dll), the web shell's entry point
+│   └── capi/               stable C ABI (JianxPdf.dll), the web shell's entry point
 ├── ui/            Qt 6 Widgets: dockable file panel + PDF preview + menu-based tools (calls core only)
-│   └── resources/           logo (JianPdf.png / .ico) + icons.qrc + JianPdf.rc
+│   └── resources/           logo (JianxPdf.png / .ico) + icons.qrc + JianxPdf.rc
 ├── cli/           command line: doctor / convert / info / text / render / merge / split / watermark / imgwatermark / ocr / outline / set-outline / sign / verify
 ├── tests/         smoke tests (no external dependencies, runnable via ctest)
 ├── cmake/         FindMuPDF.cmake
-├── config/        JianPdf.ini template (all external dependency paths are injected here)
+├── config/        JianxPdf.ini template (all external dependency paths are injected here)
 └── docs/          architecture notes + dependency setup steps
 ```
 
-> **Read before releasing**: `-DJIANPDF_WITH_MUPDF=ON` statically links **MuPDF (AGPL-3.0 or a
-> commercial Artifex license)** into `JianPdf.exe` / `JianPdf.dll` / `JianPdf-cli.exe`. If you
+> **Read before releasing**: `-DJIANXPDF_WITH_MUPDF=ON` statically links **MuPDF (AGPL-3.0 or a
+> commercial Artifex license)** into `JianxPdf.exe` / `JianxPdf.dll` / `JianxPdf-cli.exe`. If you
 > distribute those binaries you must release the complete source of the whole application under
 > AGPL-3.0, or buy a commercial license from Artifex first.
 > See "[License and the MuPDF constraint](#license-and-the-mupdf-constraint-read-before-releasing)" at the end.
@@ -47,9 +47,9 @@ language by hand, and the choice is remembered.
   mutually exclusive radio items: `Follow system` / `简体中文` / `English`, the active one ticked.
   Switching **rebuilds the whole window's captions on the spot** — no restart; the file list,
   the previewed file, the current page and the zoom level are carried over unchanged.
-- **Config file**: one line in `JianPdf.ini`, `language=auto|zh|en` (`auto` means follow system;
+- **Config file**: one line in `JianxPdf.ini`, `language=auto|zh|en` (`auto` means follow system;
   `zh_CN` / `en_US` style values are accepted too). The ini is looked up as: the file named by
-  the `PW_CONFIG` environment variable > `JianPdf.ini` next to the exe. The menu switch rewrites
+  the `PW_CONFIG` environment variable > `JianxPdf.ini` next to the exe. The menu switch rewrites
   only that one line and leaves the rest of the config untouched.
 - **Coverage**: not just widgets. Menus, dialogs, buttons, the status bar, the log pane, the
   bookmark panel, plus the error/status messages produced by `core` (`PDF backend: …`,
@@ -74,13 +74,13 @@ cmake --preset msvc-x64
 cmake --build --preset release
 ```
 
-Artifacts land in `build/msvc-x64/bin`: `JianPdf.exe`, `JianPdf-cli.exe`, `JianPdf.dll`,
-`jianpdf_tests.exe`.
-(The GUI target is still called `jianpdf_ui`; `OUTPUT_NAME` makes the artifact
-`JianPdf.exe`. The CLI and the DLL keep the project identifier `JianPdf-cli.exe` /
-`JianPdf.dll`.)
+Artifacts land in `build/msvc-x64/bin`: `JianxPdf.exe`, `JianxPdf-cli.exe`, `JianxPdf.dll`,
+`jianxpdf_tests.exe`.
+(The GUI target is still called `jianxpdf_ui`; `OUTPUT_NAME` makes the artifact
+`JianxPdf.exe`. The CLI and the DLL keep the project identifier `JianxPdf-cli.exe` /
+`JianxPdf.dll`.)
 
-Qt runtime: `D:\Qt\6.12.0\msvc2022_64\bin\windeployqt.exe --release build\msvc-x64\bin\JianPdf.exe`
+Qt runtime: `D:\Qt\6.12.0\msvc2022_64\bin\windeployqt.exe --release build\msvc-x64\bin\JianxPdf.exe`
 
 ### Application icon (logo)
 
@@ -88,9 +88,9 @@ The icon is compiled into the binary, so no extra image files travel with a rele
 
 | File | Purpose |
 | --- | --- |
-| `ui/resources/JianPdf.png` | 256×256, transparent background. Used by `QApplication::setWindowIcon()`, the main window and the About box (`ui/AppIcon.cpp` loads `:/icons/JianPdf.png`) |
-| `ui/resources/JianPdf.ico` | 16/24/32/48/64/128/256 in one file, for the taskbar, title bar and Alt-Tab |
-| `ui/resources/JianPdf.rc` | `IDI_ICON1 ICON "JianPdf.ico"`, compiled into `JianPdf.exe` only — this is **the file icon Explorer shows** |
+| `ui/resources/JianxPdf.png` | 256×256, transparent background. Used by `QApplication::setWindowIcon()`, the main window and the About box (`ui/AppIcon.cpp` loads `:/icons/JianxPdf.png`) |
+| `ui/resources/JianxPdf.ico` | 16/24/32/48/64/128/256 in one file, for the taskbar, title bar and Alt-Tab |
+| `ui/resources/JianxPdf.rc` | `IDI_ICON1 ICON "JianxPdf.ico"`, compiled into `JianxPdf.exe` only — this is **the file icon Explorer shows** |
 | `ui/resources/icons.qrc` | Qt resource manifest (`set(CMAKE_AUTORCC ON)` compiles it) |
 
 To change the logo, replace those two images (keep 256×256 with a transparent background, and a
@@ -99,7 +99,7 @@ pixmap can be produced from the window icon, so a broken image fails immediately
 
 ### Full build with MuPDF (all PDF capability enabled)
 
-MuPDF comes from vcpkg's `libmupdf` port; build with `JIANPDF_WITH_MUPDF=ON` once it is installed:
+MuPDF comes from vcpkg's `libmupdf` port; build with `JIANXPDF_WITH_MUPDF=ON` once it is installed:
 
 ```powershell
 D:\vcpkg\vcpkg.exe install libmupdf:x64-windows
@@ -107,7 +107,7 @@ D:\vcpkg\vcpkg.exe install libmupdf:x64-windows
 cmake -S . -B build/mupdf -G "Visual Studio 17 2022" -A x64 `
       -DCMAKE_PREFIX_PATH=D:/Qt/6.12.0/msvc2022_64 `
       -DCMAKE_TOOLCHAIN_FILE=D:/vcpkg/scripts/buildsystems/vcpkg.cmake `
-      -DJIANPDF_WITH_MUPDF=ON
+      -DJIANXPDF_WITH_MUPDF=ON
 cmake --build build/mupdf --config Release --parallel
 ```
 
@@ -128,7 +128,7 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 ```
 
 `core/CMakeLists.txt` runs `find_package(OpenSSL COMPONENTS Crypto)` itself; when found it defines
-`JIANPDF_HAVE_OPENSSL`, links it in, and prints `-- 签名: 使用 OpenSSL 3.x.x` during configure.
+`JIANXPDF_HAVE_OPENSSL`, links it in, and prints `-- 签名: 使用 OpenSSL 3.x.x` during configure.
 Without it, signing degrades to `BackendMissing` and every other PDF feature keeps working.
 
 ### OCR engine build prerequisite (Windows built-in OCR)
@@ -139,7 +139,7 @@ looks for `cppwinrt\winrt\base.h` inside the Windows SDK. Candidate roots are
 `%SystemDrive%\Program Files\Windows Kits\10\Include`, plus machines like this one where the SDK
 lives in `D:\Windows Kits\10\Include`; it globs `10.*` in each and takes the newest.
 
-- Found → defines `JIANPDF_HAVE_WINRT_OCR=1`, links `WindowsApp.lib`, and prints
+- Found → defines `JIANXPDF_HAVE_WINRT_OCR=1`, links `WindowsApp.lib`, and prints
   `OCR: using the built-in Windows OCR (cppwinrt=…)` during configuration;
 - Not found → prints `OCR: cppwinrt directory not found in the Windows SDK, skipping Windows OCR`,
   `makeOcrEngine()` returns null and `ocr()` answers `BackendMissing` (every other PDF feature is
@@ -157,7 +157,7 @@ characters, nothing downstream can recover them:
 - **Qt**: `QString::toStdString()` returns the local 8-bit encoding, not UTF-8. Paths go through
   `pw::fsPath(QString.toUtf8().toStdString())`.
 - **core**: `std::string` is UTF-8 only; into `fs::path` via `pw::fsPath()`; out to logs via `pw::fsUtf8()`.
-- **C ABI**: `JianPdf.dll` promises “all strings are UTF-8” (`core/capi/jianpdf_c.h`).
+- **C ABI**: `JianxPdf.dll` promises “all strings are UTF-8” (`core/capi/jianxpdf_c.h`).
 - **MuPDF 1.26**: the narrow-path API is `fopen` underneath and reads names in the system code page,
   so it is bypassed entirely: open = `fz_open_file_w` → `pdf_open_document_with_stream` (generic:
   `fz_open_document_with_stream` + magic); save = `_wfopen(L"wb")` + `fz_new_output_with_file_ptr` +
@@ -207,7 +207,7 @@ Spaces, `#`, `%`, `&`, `+`, `'`, brackets and emoji in filenames all work, becau
 The `LibreOffice: …` line in the GUI and CLI is the probe result. Candidates are tried in this order,
 and the first one that actually runs wins:
 
-1. `libre_office=<soffice.exe or the LibreOffice directory>` in `JianPdf.ini`, **next to the exe**;
+1. `libre_office=<soffice.exe or the LibreOffice directory>` in `JianxPdf.ini`, **next to the exe**;
 2. the `PW_LIBREOFFICE_PATH` environment variable;
 3. portable layouts: `LibreOffice\program\soffice.exe` beside the exe, or `soffice.exe` beside it;
 4. the registry, `HKLM` / `HKCU` × 64/32-bit views:
@@ -228,12 +228,12 @@ When nothing is found, the message states the absolute ini path plus the candida
 
 ```
 LibreOffice: not configured (docx <-> pdf conversion unavailable)
-  put: libre_office=<soffice.exe or the LibreOffice directory> into D:\media\pdfword\publish\JianPdf.ini
+  put: libre_office=<soffice.exe or the LibreOffice directory> into D:\media\pdfword\publish\JianxPdf.ini
   or set PW_LIBREOFFICE_PATH
   tried: C:\LibreOffice\program\soffice.exe, C:\Program Files\LibreOffice\program\soffice.exe ... 16 places
 ```
 
-The smallest usable `JianPdf.ini`:
+The smallest usable `JianxPdf.ini`:
 
 ```ini
 libre_office=D:\LibreOffice\program\soffice.exe
@@ -255,9 +255,9 @@ The report then reads “LibreOffice: disabled … (PDF preview and everything e
 because nothing is scanned the startup probe drops from ~440 ms to ~150 ms. Asking for
 `docx → pdf` returns a message with the ini path instead of hanging.
 
-Verified anchors: `JianPdf-cli.exe doctor` reports
+Verified anchors: `JianxPdf-cli.exe doctor` reports
 `LibreOffice: D:\LibreOffice\program\soffice.exe` on a machine with 26.8 installed, and
-`JianPdf-cli.exe convert 中文名.pdf 中文名.docx --to docx` plus the return trip `docx → pdf`
+`JianxPdf-cli.exe convert 中文名.pdf 中文名.docx --to docx` plus the return trip `docx → pdf`
 both produce files.
 
 ## Running the GUI: pick the right bin directory first
@@ -265,9 +265,9 @@ both produce files.
 The two build directories produce artifacts with the **same names**, so double-clicking the wrong
 one shows "PDF backend: stub (unavailable)":
 
-| Directory | CMake option | `JianPdf.exe` size | PDF backend shown in the UI |
+| Directory | CMake option | `JianxPdf.exe` size | PDF backend shown in the UI |
 | --- | --- | --- | --- |
-| `build\mupdf` | `JIANPDF_WITH_MUPDF=ON` | ~37.8 MB (37,752,832 B) | `mupdf (available)` |
+| `build\mupdf` | `JIANXPDF_WITH_MUPDF=ON` | ~37.8 MB (37,752,832 B) | `mupdf (available)` |
 | `build\msvc-x64` | default (OFF) | ~0.5 MB | `stub (unavailable)` |
 
 ```powershell
@@ -278,19 +278,19 @@ pwsh -File scripts\run-ui.ps1 -Build skeleton   # skeleton GUI, only docx/pdf co
 Size is the quickest way to tell them apart: tens of MB = MuPDF statically linked; a few hundred
 KB = skeleton.
 
-The window title is `JianPdf — PDF/Word 转换与预览`. **On first start** the window is placed by
+The window title is `JianxPdf — PDF/Word 转换与预览`. **On first start** the window is placed by
 measuring the primary screen's available area and centred; on a 1536×864 screen like this one
 (816 px above the taskbar) the window shrinks to 1280×752 so it never covers the taskbar or hangs
 off the edge. Later starts reuse the geometry saved on the previous close (see "View state is
-remembered" below); to go back to centred, delete `%APPDATA%\JianPdf\JianPdf.ini`.
-The working directory defaults to `%LOCALAPPDATA%\JianPdf\work`
+remembered" below); to go back to centred, delete `%APPDATA%\JianxPdf\JianxPdf.ini`.
+The working directory defaults to `%LOCALAPPDATA%\JianxPdf\work`
 (it used to be `%LOCALAPPDATA%\PdfWord\work`; the rename does not migrate anything, the old
 directory is simply left alone).
 
-> If you keep the standalone `publish\JianPdf.exe` copy (Qt DLLs included, the whole folder can
+> If you keep the standalone `publish\JianxPdf.exe` copy (Qt DLLs included, the whole folder can
 > be handed to someone), remember that it does **not** follow `build` automatically: after changing
 > code you have to
-> `Copy-Item build\mupdf\bin\JianPdf.exe publish\JianPdf.exe -Force`.
+> `Copy-Item build\mupdf\bin\JianxPdf.exe publish\JianxPdf.exe -Force`.
 > Close any running instance first, otherwise you get "file in use".
 
 **GUI smoke test** (no screen needed; it really constructs the main window and the four dialogs and
@@ -298,11 +298,11 @@ runs one password-protected conversion job):
 
 ```powershell
 # turn the test target on once, then build and run
-& "C:\Program Files\CMake\bin\cmake.exe" -S "D:\media\pdfword" -B "D:\media\pdfword\build\mupdf" -DJIANPDF_BUILD_UI_SMOKE=ON
-& "C:\Program Files\CMake\bin\cmake.exe" --build "D:\media\pdfword\build\mupdf" --config Release --target jianpdf_ui_smoke --parallel
-.\build\mupdf\bin\jianpdf_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf"
+& "C:\Program Files\CMake\bin\cmake.exe" -S "D:\media\pdfword" -B "D:\media\pdfword\build\mupdf" -DJIANXPDF_BUILD_UI_SMOKE=ON
+& "C:\Program Files\CMake\bin\cmake.exe" --build "D:\media\pdfword\build\mupdf" --config Release --target jianxpdf_ui_smoke --parallel
+.\build\mupdf\bin\jianxpdf_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf"
 # then with the password argument, to prove JobQueue::enqueue really passes it into ConvertOptions
-.\build\mupdf\bin\jianpdf_ui_smoke.exe ".\build\mupdf\out-test\enc_888888.pdf" 888888 ".\build\mupdf\out-test\smoke_pw.docx"
+.\build\mupdf\bin\jianxpdf_ui_smoke.exe ".\build\mupdf\out-test\enc_888888.pdf" 888888 ".\build\mupdf\out-test\smoke_pw.docx"
 ```
 
 All output `[ OK ]` and exit code 0 means it passed (**198 assertions + 27 screenshots**). With the
@@ -310,7 +310,7 @@ password sample there are 3 extra job assertions, and the 2 "valid range" checks
 "an encrypted file whose page count cannot be read must be rejected". Coverage:
 
 - The main window has 6 top-level menus (File / Convert / PDF Tools / Edit & Annotate / View /
-  Help); the title starts with `JianPdf`; the startup position is centred (within 12 px of the
+  Help); the title starts with `JianxPdf`; the startup position is centred (within 12 px of the
   available-area centre); **there is no toolbar at the top** (`findChild<QToolBar*>()` is null, the
   navigation moved into the status bar); all sixteen entries (Start conversion / Merge / Split /
   Extract / Page editor ‖ Metadata / Encrypt-decrypt / Compress / Watermark / Images to PDF / OCR ‖
@@ -341,7 +341,7 @@ password sample there are 3 extra job assertions, and the 2 "valid range" checks
   page fits the viewport height (later pages continue below); posting a `Ctrl + wheel` event to the
   viewport really increases the zoom factor
 - **View state persistence**: the smoke test points QSettings at
-  `%TEMP%\jianpdf-ui-smoke-settings` (the real layout is untouched); it switches to right-docked,
+  `%TEMP%\jianxpdf-ui-smoke-settings` (the real layout is untouched); it switches to right-docked,
   folds the navigation row, hides the log, hides the file list and hides the bookmark panel, then
   `window.close()` triggers the save, and a second `MainWindow` is created: the assertions are that
   the log is still hidden, the file list is still hidden, the bookmark panel is still hidden,
@@ -386,7 +386,7 @@ The fifth argument is the screenshot directory; the main window and each dialog 
 as one PNG each (27 in total):
 
 ```powershell
-.\build\mupdf\bin\jianpdf_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf" "" "" "D:\media\pdfword\build\mupdf\ui-shots"
+.\build\mupdf\bin\jianxpdf_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf" "" "" "D:\media\pdfword\build\mupdf\ui-shots"
 ```
 
 `main-window / main-window-scroll / main-window-right / main-window-log-hidden / main-window-zoom /
@@ -432,7 +432,7 @@ selects it first):
 | View(&V) | **Two-level submenus**: `File list ▸` (show / hide ‖ left / right) + `Log window ▸` (show / hide) + `Bookmarks ▸` (show / hide) + `Zoom ▸` (zoom in / zoom out ‖ fit width / fit window / actual size 100%) | Panel visibility and dock side (you can also drag the panel out into a floating window); log visibility; bookmark panel visibility; zoom and fit |
 | Help(&H) | Capability report | Shows backend / LibreOffice / OCR diagnostics (the LibreOffice version comes from the cache; before the first conversion it says "not detected") |
 | Help(&H) | Download LibreOffice… | Looks up the latest stable version on the official LibreOffice site, downloads the Windows x64 MSI into Downloads, then asks whether to install it |
-| Help(&H) | About JianPdf… | Short description + version (taken from `project(JianPdf VERSION …)`, currently 0.0.12) + contact / e-mail (the e-mail is a link that opens the default mail client) |
+| Help(&H) | About JianxPdf… | Short description + version (taken from `project(JianxPdf VERSION …)`, currently 0.0.12) + contact / e-mail (the e-mail is a link that opens the default mail client) |
 
 **PDF Tools menu items**
 
@@ -514,7 +514,7 @@ The same capability is callable elsewhere, which is what the scripts and the web
 | Layer | Entry point |
 | --- | --- |
 | core | `IPdfBackend::replaceTextAt(input, output, page, rect, text, opts, password)`, `addTextAt(...)` (`page` is 0-based, `opts.deleteOnly` covers without writing, `opts.fontSize=0` auto-sizes) |
-| CLI | `jianpdf_cli replace-at <in> <out> <page 1-based> "x0,y0,x1,y1" "new text" [--delete-only] [--color #rrggbb] [--font-size N]`, `add-text <in> <out> <page> "rect" "text" [--font-size N]` |
+| CLI | `jianxpdf_cli replace-at <in> <out> <page 1-based> "x0,y0,x1,y1" "new text" [--delete-only] [--color #rrggbb] [--font-size N]`, `add-text <in> <out> <page> "rect" "text" [--font-size N]` |
 | C ABI | `pw_pdf_replace_text_at(ctx, in, out, page, x0, y0, x1, y1, text, delete_only, color, font_size, password)`, `pw_pdf_add_text_at(...)` |
 
 **Bookmarks / outline panel** (`View → Bookmarks`, right side by default, draggable to the left or
@@ -583,8 +583,8 @@ restored on the next start, so no re-arranging every time.
 | Bottom navigation row folded / expanded | `view/navCollapsed` | Reopening while folded stays folded, with a single `◂ 展开` |
 | Bookmark panel visibility | `view/bookmarkVisible` | Works together with `window/dockState`: `saveState()` does not store hidden docks, so visibility is stored separately |
 
-The file lives at `%APPDATA%\JianPdf\JianPdf.ini` (separate from the working directory
-`%LOCALAPPDATA%\JianPdf\work`). **Deleting that file restores the default layout**: centred window,
+The file lives at `%APPDATA%\JianxPdf\JianxPdf.ini` (separate from the working directory
+`%LOCALAPPDATA%\JianxPdf\work`). **Deleting that file restores the default layout**: centred window,
 file list on the left and visible, log visible (640:140), bookmark panel on the right, navigation row
 expanded.
 
@@ -700,11 +700,11 @@ CLI equivalent:
 
 ```powershell
 # Sign (defaults to the bottom-right corner; --corner br|bl|tr|tl switches corners)
-.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 `
+.\build\mupdf\bin\JianxPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 `
     --name "Zhang San" --reason "Approved" --location "Wuhan" --page 1 --corner br --certify
-.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --invisible      # sign, no panel
-.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --rect "40,700,230,762"
-.\build\mupdf\bin\JianPdf-cli.exe verify signed.pdf                                   # exit code 3 if any check fails
+.\build\mupdf\bin\JianxPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --invisible      # sign, no panel
+.\build\mupdf\bin\JianxPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --rect "40,700,230,762"
+.\build\mupdf\bin\JianxPdf-cli.exe verify signed.pdf                                   # exit code 3 if any check fails
 ```
 
 Signing depends on OpenSSL: the configure step prints `-- 签名: 使用 OpenSSL 3.x.x` when it is
@@ -751,9 +751,9 @@ CLI equivalent:
 
 ```powershell
 # Place the signature image at (400,600)-(560,680) on page 1 (pt, top-left origin)
-.\build\mupdf\bin\JianPdf-cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png
+.\build\mupdf\bin\JianxPdf-cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png
 # Stretch to fill + 70% opacity + 5° clockwise
-.\build\mupdf\bin\JianPdf-cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png `
+.\build\mupdf\bin\JianxPdf-cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png `
     --stretch --opacity 0.7 --rotate 5
 ```
 
@@ -773,81 +773,81 @@ pwsh -File packaging\build-installer.ps1
 
 | Artifact | Contents | Use |
 | --- | --- | --- |
-| `dist\JianPdf-<ver>-win64-portable.zip` | Main program + runtime (directory layout preserved) | Portable build: unzip and double-click `JianPdf.exe` |
-| `dist\JianPdf-<ver>-win64-setup.exe` | Single-file installer compiled by Inno Setup | Normal install: wizard, Start-menu / desktop shortcuts, uninstall entry |
+| `dist\JianxPdf-<ver>-win64-portable.zip` | Main program + runtime (directory layout preserved) | Portable build: unzip and double-click `JianxPdf.exe` |
+| `dist\JianxPdf-<ver>-win64-setup.exe` | Single-file installer compiled by Inno Setup | Normal install: wizard, Start-menu / desktop shortcuts, uninstall entry |
 
 Details:
 
-- The version is read from `project(JianPdf VERSION …)` in `CMakeLists.txt`, the same value the
+- The version is read from `project(JianxPdf VERSION …)` in `CMakeLists.txt`, the same value the
   About box shows, so there is only one place to change.
-- Only the **GUI program** is packaged: `JianPdf-cli.exe` / `JianPdf.dll` are not included (they exist
+- Only the **GUI program** is packaged: `JianxPdf-cli.exe` / `JianxPdf.dll` are not included (they exist
   for the command line and the web shell; to ship them too, edit `$exclude` in
   `build-installer.ps1`).
-- The install defaults to `%LOCALAPPDATA%\Programs\JianPdf` with `PrivilegesRequired=lowest`, so
+- The install defaults to `%LOCALAPPDATA%\Programs\JianxPdf` with `PrivilegesRequired=lowest`, so
   **no UAC prompt**. To install into Program Files, change `PrivilegesRequired` to `admin` in
-  `packaging\JianPdf.iss`.
+  `packaging\JianxPdf.iss`.
 - The installer UI is Chinese/English (`packaging\langs\ChineseSimplified.isl` is the Inno official
   translation) and follows the system language.
-- The installer icon is `ui\resources\JianPdf.ico`, the same icon as the program.
+- The installer icon is `ui\resources\JianxPdf.ico`, the same icon as the program.
 - Rebuild only the installer, skipping the zip:
   `pwsh -File packaging\build-installer.ps1 -SkipPortable`.
 - Silent install into a given directory (for self-testing):
 
   ```powershell
-  .\dist\JianPdf-0.0.12-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
+  .\dist\JianxPdf-0.0.12-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
   ```
 
 ### PDF association: showing up in the right-click "Open with" menu
 
-The wizard has a task **"Add JianPdf to the Open with menu for PDF files"** (checked by default;
+The wizard has a task **"Add JianxPdf to the Open with menu for PDF files"** (checked by default;
 `/TASKS="pdfassoc"` for silent installs). After installing:
 
-- right-click a `.pdf` → *Open with* lists **JianPdf**, with the program's own logo as its icon;
+- right-click a `.pdf` → *Open with* lists **JianxPdf**, with the program's own logo as its icon;
 - Windows *Default apps* also offers it as a candidate for the default PDF handler.
 
 **It only registers itself as a candidate and never takes over your current default** — on purpose:
 an installer should not change your default apps behind your back. If you install a second copy over
-the same `Applications\JianPdf.exe`, the later path wins.
+the same `Applications\JianxPdf.exe`, the later path wins.
 
 Three registry locations are touched (`HKCU\Software\Classes` when `PrivilegesRequired=lowest`):
 
 | Key | Purpose |
 | --- | --- |
-| `Applications\JianPdf.exe` (`FriendlyAppName` + `DefaultIcon` + `shell\open\command`) | how the "Open with" list recognises this exe; the name shown is `JianPdf` |
-| value `JianPdf.Document` under `.pdf\OpenWithProgids` | attaches our ProgId to `.pdf` candidates |
-| `JianPdf.Document` (type name / icon / open command) | the ProgId itself; the command is `"<install dir>\JianPdf.exe" "%1"` |
+| `Applications\JianxPdf.exe` (`FriendlyAppName` + `DefaultIcon` + `shell\open\command`) | how the "Open with" list recognises this exe; the name shown is `JianxPdf` |
+| value `JianxPdf.Document` under `.pdf\OpenWithProgids` | attaches our ProgId to `.pdf` candidates |
+| `JianxPdf.Document` (type name / icon / open command) | the ProgId itself; the command is `"<install dir>\JianxPdf.exe" "%1"` |
 
-Uninstall removes only its own entries (`Applications\JianPdf.exe` and `JianPdf.Document` as
-whole keys, and just the `JianPdf.Document` value from `.pdf\OpenWithProgids`); candidates
+Uninstall removes only its own entries (`Applications\JianxPdf.exe` and `JianxPdf.Document` as
+whole keys, and just the `JianxPdf.Document` value from `.pdf\OpenWithProgids`); candidates
 registered by other programs are left untouched.
 
 The installer sets `ChangesAssociations=yes`, so the Shell association cache is refreshed right away;
 a few machines still need a re-login or a restart of Explorer.
 
-**The open command passes a file on the command line**: `JianPdf.exe "C:\a.pdf"`. On startup the
+**The open command passes a file on the command line**: `JianxPdf.exe "C:\a.pdf"`. On startup the
 program adds every file from the command line to the pending list and previews the first PDF;
 opening several files at once works too (arguments are read with the wide-character
 `CommandLineToArgvW`, so Chinese / Japanese / Arabic paths are never mangled). Dropping a file onto
-the `JianPdf.exe` icon or its shortcut behaves the same.
+the `JianxPdf.exe` icon or its shortcut behaves the same.
 
 ## Current status (what really works and what does not)
 
 Everything marked "verified" was run on a real machine against `build\mupdf`
-(`JIANPDF_WITH_MUPDF=ON`, MuPDF 1.26.10 + LibreOffice 26.8.3.1), with samples
+(`JIANXPDF_WITH_MUPDF=ON`, MuPDF 1.26.10 + LibreOffice 26.8.3.1), with samples
 `D:\media\lecture_1.pdf` (63 pages, landscape) and `D:\media\lecture_10.pdf` (82 pages, portrait):
 
 | Capability | Module | Status |
 | --- | --- | --- |
-| Project build / Qt GUI start-up | ui | ✅ Verified (title `JianPdf — PDF/Word 转换与预览`, centred on start) |
-| Menu-based UI refactor (six entries into menus + dockable file panel + three dialogs) | ui | ✅ Verified (`jianpdf_ui_smoke` **passes all 198 assertions**; the 27 screenshots from `QWidget::grab()` were checked one by one for layout) |
+| Project build / Qt GUI start-up | ui | ✅ Verified (title `JianxPdf — PDF/Word 转换与预览`, centred on start) |
+| Menu-based UI refactor (six entries into menus + dockable file panel + three dialogs) | ui | ✅ Verified (`jianxpdf_ui_smoke` **passes all 198 assertions**; the 27 screenshots from `QWidget::grab()` were checked one by one for layout) |
 | Direct editing in the preview (right-click → drag a box → replace / add text / annotate / hyperlink / replace image) | core + CLI + C ABI + ui | ✅ Verified (`iw8ben.pdf` page 2, box around `instructions for` replaced with `SMOKE-REPLACED`: output `<name>_已编辑.pdf`, `findText` hits page 2, and **page 9 text is byte-for-byte unchanged**; then a box on an empty spot of page 3 with `加字冒烟 ABC 123`, Chinese is searchable; CLI `replace-at` / `add-text` and the same C ABI functions each run once) |
-| Centred start-up / product name JianPdf | ui | ✅ Verified (window lands at (128,32), matching the available-area centre; title, the first CLI line and the docx metadata creator are all JianPdf) |
+| Centred start-up / product name JianxPdf | ui | ✅ Verified (window lands at (128,32), matching the available-area centre; title, the first CLI line and the docx metadata creator are all JianxPdf) |
 | Bookmarks / outline management (read / add / edit / delete / move / export) | core + CLI + C ABI + ui | ✅ Verified (on the core side `fz_load_outline` is flattened and pages come from `fz_page_number_from_location` (unresolvable external links become 0 instead of relying on `uri == nullptr`); write-back uses the outline iterator to delete the old tree and insert one by one; `iw8ben.pdf` reads 12 entries over 3 levels, and 5 entries including Chinese are written and read back with identical levels and pages; pypdf cross-checks that the `/First`–`/Next` chain of `/Outlines` really points at `/Dest`; CLI `outline` / `set-outline` and C ABI `pw_pdf_outline` / `pw_pdf_set_outline` each run once; the UI side is covered by the smoke assertions above) |
-| View state persistence (file list / log / bookmark panel visibility, dock side, log height, window geometry) | ui / QSettings | ✅ Verified (closing writes `%APPDATA%\JianPdf\JianPdf.ini`; a second window created in the same process comes back with hidden panels and the right dock side) |
+| View state persistence (file list / log / bookmark panel visibility, dock side, log height, window geometry) | ui / QSettings | ✅ Verified (closing writes `%APPDATA%\JianxPdf\JianxPdf.ini`; a second window created in the same process comes back with hidden panels and the right dock side) |
 | Consecutive in-place preview edits (12 edits in a row / 12 drag-and-write rounds / 6 full interaction rounds, none crash, none jump to page 1) | ui / PdfViewWidget + MainWindow | ✅ Verified (three things: page tops now computed by summing `pageHpt_` (no longer reading `QLabel::geometry()` before layout runs), `reloadAfterInline` restores the scroll position via `scrollValue`, and the rubber band is a `QPointer` with `clearPages()` cleanup and cross-page recreation; the reverse verification is in `docs/ARCHITECTURE.md`) |
 | Continuous preview scrolling (all pages stacked + lazy rendering + scroll-inferred current page) | ui / PdfViewWidget | ✅ Verified (9-page and 63-page documents both pass the smoke test: page count matches, scrolling to the bottom moves the current page to the last page, only pages within ±400 px of the viewport are rendered; the 63-page round of 106 assertions finishes in 10 s) |
 | DOCX generation (OOXML + zip) | core / DocxWriter | ✅ Verified (python-docx parses it: paragraph styles and escaping are correct) |
-| Config probing / capability report | core / Config | ✅ Verified (`JianPdf-cli.exe doctor` reports all three green) |
+| Config probing / capability report | core / Config | ✅ Verified (`JianxPdf-cli.exe doctor` reports all three green) |
 | Job queue and progress callbacks | core / JobQueue | ✅ Verified (the UI log and progress bar go through this path) |
 | docx → pdf | core / OfficeRunner → LibreOffice | ✅ Verified (82-page docx → 82-page PDF, isolated profile and timeout process-tree kill both work) |
 | doc → docx and similar conversions | same | ✅ Same pipeline (LibreOffice `--convert-to`) |
@@ -864,7 +864,7 @@ Everything marked "verified" was run on a real machine against `build\mupdf`
 | PDF watermark (image) | core / MuPDF backend | ✅ Verified (transparent PNG centred/tiled: 9 pages 190,688 B → 193,149 B (centred, one per page) and 194,670 B (tiled, 30 tiles per page); 82 pages 4,859,511 B → 4,934,195 B in 0.3 s; the output contains only 1 `/Image` + 1 `/SMask`, tiling never duplicates pixels) |
 | OCR text recognition (searchable PDF + plain text) | core / Windows.Media.Ocr (C++/WinRT) | ✅ Verified (a single image-only page with 460 words: size/baseline/horizontal scaling computed per word, the text layer uses `3 Tr` so **rendering has 0 pixel difference**; `text` extracts "iw8ben.pdf" and "添加文件" from the output PDF, proving Ctrl+F and selection-copy work; a 3-page Chinese scan takes 1.2 s (~0.4 s/page) and recognises "数字图像处理 / 第一讲 / 绪论 / 提纲 / 基本概念") |
 | pdf → docx (text reflow, layout lossy) | MuPDF + DocxWriter | ✅ Verified (82 pages → 726 non-empty paragraphs, Chinese intact) |
-| C ABI for the web shell | core / capi | ✅ Verified (Python `ctypes` loads `JianPdf.dll`: context creation, capability report, error codes and last_error are all correct; all 28 page/document/edit-annotation/bookmark functions were exercised one by one (annotations `pw_pdf_annotate`, hyperlinks `pw_pdf_add_link`, find `pw_pdf_find_text`, replace `pw_pdf_replace_text`, image replacement `pw_pdf_replace_image`, forms `pw_pdf_form_fields` / `pw_pdf_form_fill` / `pw_pdf_form_create`, bookmarks `pw_pdf_outline` / `pw_pdf_set_outline`, rectangle text edits `pw_pdf_replace_text_at` / `pw_pdf_add_text_at`; image watermark `pw_pdf_image_watermark`, positioned `pw_pdf_watermark_position`, `pw_pdf_ocr` / `pw_ocr_capability` are all included) |
+| C ABI for the web shell | core / capi | ✅ Verified (Python `ctypes` loads `JianxPdf.dll`: context creation, capability report, error codes and last_error are all correct; all 28 page/document/edit-annotation/bookmark functions were exercised one by one (annotations `pw_pdf_annotate`, hyperlinks `pw_pdf_add_link`, find `pw_pdf_find_text`, replace `pw_pdf_replace_text`, image replacement `pw_pdf_replace_image`, forms `pw_pdf_form_fields` / `pw_pdf_form_fill` / `pw_pdf_form_create`, bookmarks `pw_pdf_outline` / `pw_pdf_set_outline`, rectangle text edits `pw_pdf_replace_text_at` / `pw_pdf_add_text_at`; image watermark `pw_pdf_image_watermark`, positioned `pw_pdf_watermark_position`, `pw_pdf_ocr` / `pw_ocr_capability` are all included) |
 
 Known limitations (trade-offs of the current implementation, not bugs):
 
@@ -968,7 +968,7 @@ Known limitations (trade-offs of the current implementation, not bugs):
   explicitly); to delete real files use Explorer. "Rename file…" changes the real name (extension
   included, with no check that the result is still supported), one file at a time, never batch.
 
-Bringing dependencies in only needs `JianPdf.ini`, no rebuild: see
+Bringing dependencies in only needs `JianxPdf.ini`, no rebuild: see
 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
 ## CLI quick verification
@@ -978,60 +978,60 @@ To try the PDF features (info / render / merge / split / watermark) point the pa
 `build\mupdf\bin`; the commands are identical.
 
 ```powershell
-.\build\msvc-x64\bin\JianPdf-cli.exe doctor
-.\build\msvc-x64\bin\JianPdf-cli.exe convert .\a.docx .\a.pdf --to pdf
-.\build\msvc-x64\bin\JianPdf-cli.exe info .\a.pdf
-.\build\msvc-x64\bin\JianPdf-cli.exe text .\a.pdf 1
-.\build\msvc-x64\bin\JianPdf-cli.exe render .\a.pdf 1 --zoom 2.0 --out page1.bmp
-.\build\msvc-x64\bin\JianPdf-cli.exe merge out.pdf 1.pdf 2.pdf
-.\build\msvc-x64\bin\JianPdf-cli.exe split big.pdf outdir 2
-.\build\msvc-x64\bin\JianPdf-cli.exe split enc.pdf outdir 2 --password 888888   # encrypted source
-.\build\msvc-x64\bin\JianPdf-cli.exe extract big.pdf picked.pdf "1-3,5,8-10"
-.\build\msvc-x64\bin\JianPdf-cli.exe pages big.pdf reordered.pdf "3,1,2"
-.\build\msvc-x64\bin\JianPdf-cli.exe delete big.pdf trimmed.pdf "2,4-6"
-.\build\msvc-x64\bin\JianPdf-cli.exe rotate in.pdf out.pdf "1,3" 90
-.\build\msvc-x64\bin\JianPdf-cli.exe crop in.pdf out.pdf "1" 20 20 20 20
-.\build\msvc-x64\bin\JianPdf-cli.exe insert-blank in.pdf out.pdf 2 1
-.\build\msvc-x64\bin\JianPdf-cli.exe insert-pdf in.pdf out.pdf 1 other.pdf "1-2"
-.\build\msvc-x64\bin\JianPdf-cli.exe img2pdf album.pdf a.png b.jpg --a4
-.\build\msvc-x64\bin\JianPdf-cli.exe meta in.pdf
-.\build\msvc-x64\bin\JianPdf-cli.exe setmeta in.pdf out.pdf --title "Contract" --author "Zhang San"
-.\build\msvc-x64\bin\JianPdf-cli.exe encrypt in.pdf enc.pdf 888888 owner --allow print,copy
-.\build\msvc-x64\bin\JianPdf-cli.exe decrypt enc.pdf dec.pdf --password 888888
-.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 --name "Zhang San"
-.\build\mupdf\bin\JianPdf-cli.exe verify signed.pdf
-.\build\msvc-x64\bin\JianPdf-cli.exe compress in.pdf small.pdf
-.\build\msvc-x64\bin\JianPdf-cli.exe watermark in.pdf out.pdf "Internal" 0.3
-.\build\msvc-x64\bin\JianPdf-cli.exe watermark in.pdf out.pdf "Internal" --opacity 0.3 --position tile-diagonal
-.\build\msvc-x64\bin\JianPdf-cli.exe watermark in.pdf out.pdf "Internal" --position center-diagonal
-.\build\msvc-x64\bin\JianPdf-cli.exe imgwatermark in.pdf out.pdf logo.png --scale 0.3 --opacity 0.15
-.\build\msvc-x64\bin\JianPdf-cli.exe imgwatermark in.pdf tiled.pdf logo.png --scale 0.2 --opacity 0.08 --tile
-.\build\msvc-x64\bin\JianPdf-cli.exe ocr scan.pdf searchable.pdf extracted.txt --lang zh-Hans-CN
-.\build\msvc-x64\bin\JianPdf-cli.exe ocr scan.pdf searchable.pdf -            # searchable PDF only
-.\build\msvc-x64\bin\JianPdf-cli.exe ocr scan.pdf - extracted.txt              # plain text only
-.\build\msvc-x64\bin\JianPdf-cli.exe info .\enc.pdf --password 888888
-.\build\msvc-x64\bin\JianPdf-cli.exe convert .\enc.pdf .\enc.docx --to docx --password 888888
+.\build\msvc-x64\bin\JianxPdf-cli.exe doctor
+.\build\msvc-x64\bin\JianxPdf-cli.exe convert .\a.docx .\a.pdf --to pdf
+.\build\msvc-x64\bin\JianxPdf-cli.exe info .\a.pdf
+.\build\msvc-x64\bin\JianxPdf-cli.exe text .\a.pdf 1
+.\build\msvc-x64\bin\JianxPdf-cli.exe render .\a.pdf 1 --zoom 2.0 --out page1.bmp
+.\build\msvc-x64\bin\JianxPdf-cli.exe merge out.pdf 1.pdf 2.pdf
+.\build\msvc-x64\bin\JianxPdf-cli.exe split big.pdf outdir 2
+.\build\msvc-x64\bin\JianxPdf-cli.exe split enc.pdf outdir 2 --password 888888   # encrypted source
+.\build\msvc-x64\bin\JianxPdf-cli.exe extract big.pdf picked.pdf "1-3,5,8-10"
+.\build\msvc-x64\bin\JianxPdf-cli.exe pages big.pdf reordered.pdf "3,1,2"
+.\build\msvc-x64\bin\JianxPdf-cli.exe delete big.pdf trimmed.pdf "2,4-6"
+.\build\msvc-x64\bin\JianxPdf-cli.exe rotate in.pdf out.pdf "1,3" 90
+.\build\msvc-x64\bin\JianxPdf-cli.exe crop in.pdf out.pdf "1" 20 20 20 20
+.\build\msvc-x64\bin\JianxPdf-cli.exe insert-blank in.pdf out.pdf 2 1
+.\build\msvc-x64\bin\JianxPdf-cli.exe insert-pdf in.pdf out.pdf 1 other.pdf "1-2"
+.\build\msvc-x64\bin\JianxPdf-cli.exe img2pdf album.pdf a.png b.jpg --a4
+.\build\msvc-x64\bin\JianxPdf-cli.exe meta in.pdf
+.\build\msvc-x64\bin\JianxPdf-cli.exe setmeta in.pdf out.pdf --title "Contract" --author "Zhang San"
+.\build\msvc-x64\bin\JianxPdf-cli.exe encrypt in.pdf enc.pdf 888888 owner --allow print,copy
+.\build\msvc-x64\bin\JianxPdf-cli.exe decrypt enc.pdf dec.pdf --password 888888
+.\build\mupdf\bin\JianxPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 --name "Zhang San"
+.\build\mupdf\bin\JianxPdf-cli.exe verify signed.pdf
+.\build\msvc-x64\bin\JianxPdf-cli.exe compress in.pdf small.pdf
+.\build\msvc-x64\bin\JianxPdf-cli.exe watermark in.pdf out.pdf "Internal" 0.3
+.\build\msvc-x64\bin\JianxPdf-cli.exe watermark in.pdf out.pdf "Internal" --opacity 0.3 --position tile-diagonal
+.\build\msvc-x64\bin\JianxPdf-cli.exe watermark in.pdf out.pdf "Internal" --position center-diagonal
+.\build\msvc-x64\bin\JianxPdf-cli.exe imgwatermark in.pdf out.pdf logo.png --scale 0.3 --opacity 0.15
+.\build\msvc-x64\bin\JianxPdf-cli.exe imgwatermark in.pdf tiled.pdf logo.png --scale 0.2 --opacity 0.08 --tile
+.\build\msvc-x64\bin\JianxPdf-cli.exe ocr scan.pdf searchable.pdf extracted.txt --lang zh-Hans-CN
+.\build\msvc-x64\bin\JianxPdf-cli.exe ocr scan.pdf searchable.pdf -            # searchable PDF only
+.\build\msvc-x64\bin\JianxPdf-cli.exe ocr scan.pdf - extracted.txt              # plain text only
+.\build\msvc-x64\bin\JianxPdf-cli.exe info .\enc.pdf --password 888888
+.\build\msvc-x64\bin\JianxPdf-cli.exe convert .\enc.pdf .\enc.docx --to docx --password 888888
 
 # Editing and annotations (coordinates are page display space pt: origin top-left, y down; pages are 1-based)
-.\build\mupdf\bin\JianPdf-cli.exe annotate in.pdf out.pdf highlight 9 "386,56,410,75"
-.\build\mupdf\bin\JianPdf-cli.exe annotate in.pdf out.pdf freetext 9 "40,40,240,90" --text "sign here"
-.\build\mupdf\bin\JianPdf-cli.exe annotate in.pdf out.pdf ink 9 "40,200,300,260" --ink "40,200;80,230;120,210;160,250"
-.\build\mupdf\bin\JianPdf-cli.exe link in.pdf out.pdf 9 "380,40,560,60" https://example.com
-.\build\mupdf\bin\JianPdf-cli.exe link in.pdf out.pdf 9 "380,40,560,60" 第3页
-.\build\mupdf\bin\JianPdf-cli.exe find in.pdf book --page 9
-.\build\mupdf\bin\JianPdf-cli.exe replace in.pdf out.pdf book BOOK --color "#C00000"
-.\build\mupdf\bin\JianPdf-cli.exe replace in.pdf out.pdf book "" --delete-only
-.\build\mupdf\bin\JianPdf-cli.exe replace-image in.pdf out.pdf 9 "380,40,560,120" logo.png
-.\build\mupdf\bin\JianPdf-cli.exe form-fields form.pdf
-.\build\mupdf\bin\JianPdf-cli.exe form-fill form.pdf filled.pdf customer=张三 agree=on city=上海
-.\build\mupdf\bin\JianPdf-cli.exe form-create in.pdf form.pdf "customer:text:1:80,80,300,110" "agree:checkbox:1:80,130,100,150" "city:choice:1:80,180,300,210:上海|北京|广州"
+.\build\mupdf\bin\JianxPdf-cli.exe annotate in.pdf out.pdf highlight 9 "386,56,410,75"
+.\build\mupdf\bin\JianxPdf-cli.exe annotate in.pdf out.pdf freetext 9 "40,40,240,90" --text "sign here"
+.\build\mupdf\bin\JianxPdf-cli.exe annotate in.pdf out.pdf ink 9 "40,200,300,260" --ink "40,200;80,230;120,210;160,250"
+.\build\mupdf\bin\JianxPdf-cli.exe link in.pdf out.pdf 9 "380,40,560,60" https://example.com
+.\build\mupdf\bin\JianxPdf-cli.exe link in.pdf out.pdf 9 "380,40,560,60" 第3页
+.\build\mupdf\bin\JianxPdf-cli.exe find in.pdf book --page 9
+.\build\mupdf\bin\JianxPdf-cli.exe replace in.pdf out.pdf book BOOK --color "#C00000"
+.\build\mupdf\bin\JianxPdf-cli.exe replace in.pdf out.pdf book "" --delete-only
+.\build\mupdf\bin\JianxPdf-cli.exe replace-image in.pdf out.pdf 9 "380,40,560,120" logo.png
+.\build\mupdf\bin\JianxPdf-cli.exe form-fields form.pdf
+.\build\mupdf\bin\JianxPdf-cli.exe form-fill form.pdf filled.pdf customer=张三 agree=on city=上海
+.\build\mupdf\bin\JianxPdf-cli.exe form-create in.pdf form.pdf "customer:text:1:80,80,300,110" "agree:checkbox:1:80,130,100,150" "city:choice:1:80,180,300,210:上海|北京|广州"
 
 # Bookmarks / outline (level starts at 0, page is 1-based; page 0 means a group heading with no jump target)
-.\build\mupdf\bin\JianPdf-cli.exe outline in.pdf
-.\build\mupdf\bin\JianPdf-cli.exe outline in.pdf --txt ol.txt
-.\build\mupdf\bin\JianPdf-cli.exe set-outline in.pdf out.pdf "0:1:Cover" "0:2:Section 1" "1:3:Subsection A" "0:6:Section 2"
-.\build\mupdf\bin\JianPdf-cli.exe set-outline in.pdf empty.pdf --from ol.txt     # levels/pages/titles from a file
-.\build\mupdf\bin\JianPdf-cli.exe set-outline in.pdf empty.pdf                    # no entries = clear the outline
+.\build\mupdf\bin\JianxPdf-cli.exe outline in.pdf
+.\build\mupdf\bin\JianxPdf-cli.exe outline in.pdf --txt ol.txt
+.\build\mupdf\bin\JianxPdf-cli.exe set-outline in.pdf out.pdf "0:1:Cover" "0:2:Section 1" "1:3:Subsection A" "0:6:Section 2"
+.\build\mupdf\bin\JianxPdf-cli.exe set-outline in.pdf empty.pdf --from ol.txt     # levels/pages/titles from a file
+.\build\mupdf\bin\JianxPdf-cli.exe set-outline in.pdf empty.pdf                    # no entries = clear the outline
 ```
 
 `--password` works with every command (info / text / render / convert all accept it); an encrypted
@@ -1060,8 +1060,8 @@ Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Three rules:
 ## License and the MuPDF constraint (read before releasing)
 
 **This repository's own code is MIT** (see [LICENSE](LICENSE), Copyright (c) 2026 wangtc).
-But **the binaries contain more than this repository's code** — as soon as `JIANPDF_WITH_MUPDF=ON` is
-set, `libmupdf` is statically linked into `JianPdf.exe` / `JianPdf-cli.exe` / `JianPdf.dll`, and
+But **the binaries contain more than this repository's code** — as soon as `JIANXPDF_WITH_MUPDF=ON` is
+set, `libmupdf` is statically linked into `JianxPdf.exe` / `JianxPdf-cli.exe` / `JianxPdf.dll`, and
 the license of those files is dictated by MuPDF.
 
 ### Licenses of the dependencies
@@ -1082,7 +1082,7 @@ software containing MuPDF, nor offer it as an online service.
 
 #### Route A: use it under AGPL-3.0 (free, but the whole package is open source)
 
-AGPL covers **the whole application**, not "just that library". Linking MuPDF into `JianPdf.exe`
+AGPL covers **the whole application**, not "just that library". Linking MuPDF into `JianxPdf.exe`
 means handing out the source of the work as a whole. The requirements:
 
 - **Distribution means source**: anyone who receives your exe/dll must be able to obtain the
@@ -1121,7 +1121,7 @@ If you do not need PDF capability, or just want to ship a shell first, build wit
 ```powershell
 cmake -S . -B build/msvc-x64 -G "Visual Studio 17 2022" -A x64 `
       -DCMAKE_PREFIX_PATH=D:/Qt/6.12.0/msvc2022_64 `
-      -DJIANPDF_WITH_MUPDF=OFF
+      -DJIANXPDF_WITH_MUPDF=OFF
 ```
 
 That produces binaries without MuPDF, distributable under MIT; the cost is that PDF preview / text /
@@ -1140,7 +1140,7 @@ merge / split / extract / page editing / watermark / encryption all report `Back
    else's machine, or put it on the public internet for outside users, the obligations above apply.
 4. **Do not use the MuPDF / Artifex trademarks**: `MuPDF`, `Artifex` and their logos are registered
    trademarks; do not borrow them in a product name, a landing page or an icon (this project is called
-   `JianPdf` and has no affiliation with Artifex).
+   `JianxPdf` and has no affiliation with Artifex).
 
 ### Disclaimer
 

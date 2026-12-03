@@ -103,7 +103,7 @@ void LibreOfficeDownloader::fetchVersion() {
     emit status(TR("正在查询 LibreOffice 最新版本…"));
 
     QNetworkRequest request{QUrl(QString::fromLatin1(kIndexUrl))};
-    request.setRawHeader("User-Agent", "JianPdf");
+    request.setRawHeader("User-Agent", "JianxPdf");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(20000);
@@ -164,7 +164,7 @@ void LibreOfficeDownloader::startDownload() {
     emit status(TR("正在下载 LibreOffice %1 安装包…").arg(version_));
 
     QNetworkRequest request{QUrl(installerUrl(version_))};
-    request.setRawHeader("User-Agent", "JianPdf");
+    request.setRawHeader("User-Agent", "JianxPdf");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     // 这是"多久没收到数据算超时"，不是总下载时长；大文件慢网也不会被误杀

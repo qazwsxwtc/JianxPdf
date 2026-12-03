@@ -9,8 +9,8 @@
 #include <iostream>
 #include <string>
 
-#include "jianpdf/converter.hpp"
-#include "jianpdf/docx_writer.hpp"
+#include "jianxpdf/converter.hpp"
+#include "jianxpdf/docx_writer.hpp"
 
 namespace fs = std::filesystem;
 using namespace pw;
@@ -32,11 +32,11 @@ void check(bool cond, const std::string& what) {
 
 int main(int argc, char** argv) {
     const bool keep = argc > 1 && std::string(argv[1]) == "--keep";
-    fs::path out = fs::temp_directory_path() / "jianpdf_smoke.docx";
+    fs::path out = fs::temp_directory_path() / "jianxpdf_smoke.docx";
 
     std::cout << "DOCX 生成\n";
     DocxWriter writer;
-    writer.setTitle("JianPdf 冒烟测试");
+    writer.setTitle("JianxPdf 冒烟测试");
     writer.addParagraph("第一章 测试", 1);
     writer.addParagraph("正文包含 & <特殊> \"字符\" 与 '引号'");
     writer.addPageBreak();
@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     check(bytes.find("<w:br w:type=\"page\"/>") != std::string::npos, "分页符已写入");
 
     std::cout << "配置与能力报告\n";
-    Config config = loadConfig(fs::path("C:/fake/jianpdf.exe"));
+    Config config = loadConfig(fs::path("C:/fake/jianxpdf.exe"));
     check(!config.workDir.empty(), "workDir 有默认值: " + config.workDir.string());
     check(!config.executableDir.empty(), "executableDir 非空");
 

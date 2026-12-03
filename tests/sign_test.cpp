@@ -26,8 +26,8 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
-#include "jianpdf/config.hpp"
-#include "jianpdf/signature.hpp"
+#include "jianxpdf/config.hpp"
+#include "jianxpdf/signature.hpp"
 
 namespace fs = std::filesystem;
 using namespace pw;
@@ -74,14 +74,14 @@ bool makeTestPfx(const fs::path& pfxPath, const std::string& password, std::stri
     X509_NAME_add_entry_by_txt(subject, "C", MBSTRING_ASC,
                                reinterpret_cast<const unsigned char*>("CN"), -1, -1, 0);
     X509_NAME_add_entry_by_txt(subject, "O", MBSTRING_ASC,
-                               reinterpret_cast<const unsigned char*>("JianPdf Test"), -1, -1, 0);
+                               reinterpret_cast<const unsigned char*>("JianxPdf Test"), -1, -1, 0);
     X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8,
                                reinterpret_cast<const unsigned char*>("张三"), -1, -1, 0);
     X509_set_issuer_name(cert, subject);
     if (X509_sign(cert, pkey, EVP_sha256()) <= 0) {
         *error = "自签证书失败";
     } else {
-        p12 = PKCS12_create(password.c_str(), "jianpdf test", pkey, cert, nullptr, 0, 0, 0, 0, 0);
+        p12 = PKCS12_create(password.c_str(), "jianxpdf test", pkey, cert, nullptr, 0, 0, 0, 0, 0);
         if (p12 == nullptr) {
             *error = "生成 PKCS#12 失败";
         } else {
@@ -216,7 +216,7 @@ int main() {
     }
 
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path(ec) / "jianpdf-sign-test";
+    const fs::path dir = fs::temp_directory_path(ec) / "jianxpdf-sign-test";
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
 

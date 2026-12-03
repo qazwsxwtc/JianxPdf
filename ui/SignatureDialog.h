@@ -4,8 +4,8 @@
 #include <QString>
 #include <memory>
 
-#include "jianpdf/pdf_backend.hpp"
-#include "jianpdf/signature.hpp"
+#include "jianxpdf/pdf_backend.hpp"
+#include "jianxpdf/signature.hpp"
 
 class QCheckBox;
 class QComboBox;

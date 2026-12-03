@@ -73,8 +73,8 @@
 #include "SignImageDialog.h"
 #include "SplitDialog.h"
 #include "WatermarkDialog.h"
-#include "jianpdf/page_selection.hpp"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/page_selection.hpp"
+#include "jianxpdf/path_util.hpp"
 
 namespace {
 
@@ -85,11 +85,11 @@ QString fileExt(const QString& path) {
 }
 
 // 视图状态（面板显隐、停靠侧、日志高度、窗口几何）和更新提示偏好（是否自动检查、
-// 忽略过哪个版本）都存在这个 INI 里，位置 %APPDATA%\JianPdf\JianPdf.ini；
+// 忽略过哪个版本）都存在这个 INI 里，位置 %APPDATA%\JianxPdf\JianxPdf.ini；
 // 删掉这个文件就等于恢复默认（默认布局 + 启动自动检查更新）。
 QSettings viewSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("JianPdf"),
-                     QStringLiteral("JianPdf"));
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("JianxPdf"),
+                     QStringLiteral("JianxPdf"));
 }
 
 // ---- 更新提示的持久化（和视图状态同一个 INI）----
@@ -1406,7 +1406,7 @@ void MainWindow::createMenus() {
     helpMenu->addSeparator();
     helpMenu->addAction(TR("关于 简牍Pdf…"), this, &MainWindow::showAboutDialog);
 
-    // ---- 语言：默认跟随系统，也可以手动钉成中文 / English（选择写进 JianPdf.ini）----
+    // ---- 语言：默认跟随系统，也可以手动钉成中文 / English（选择写进 JianxPdf.ini）----
     auto* langMenu = menuBar()->addMenu(TR("语言(&L)"));
     auto* langGroup = new QActionGroup(this);
     langGroup->setExclusive(true);

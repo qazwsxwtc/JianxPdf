@@ -6,6 +6,6 @@
 
 #include <QString>
 
-#include "jianpdf/i18n.hpp"
+#include "jianxpdf/i18n.hpp"
 
 #define TR(x) QString::fromStdString(::pw::i18n::t(x))

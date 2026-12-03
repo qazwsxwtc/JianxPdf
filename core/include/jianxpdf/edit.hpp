@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "jianpdf/result.hpp"
+#include "jianxpdf/result.hpp"
 
 namespace pw {
 
@@ -48,7 +48,7 @@ struct AnnotSpec {
     RectD rect;
     std::string text;     // Note / FreeText 的内容，其它类型忽略
     std::string colorHex; // "#RRGGBB"；空 = 用默认色（高亮黄、其余红色）
-    std::string author;   // 空 = "JianPdf"
+    std::string author;   // 空 = "JianxPdf"
     double opacity = 1.0;
     // Ink 专用：一条或多条折线（笔迹）。每条至少两个点。
     std::vector<std::vector<PointD>> inkPaths;

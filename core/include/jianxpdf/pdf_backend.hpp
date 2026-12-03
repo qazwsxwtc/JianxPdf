@@ -4,12 +4,12 @@
 #include <string>
 #include <vector>
 
-#include "jianpdf/config.hpp"
-#include "jianpdf/edit.hpp"
-#include "jianpdf/page_ops.hpp"
-#include "jianpdf/raster.hpp"
-#include "jianpdf/redact.hpp"
-#include "jianpdf/result.hpp"
+#include "jianxpdf/config.hpp"
+#include "jianxpdf/edit.hpp"
+#include "jianxpdf/page_ops.hpp"
+#include "jianxpdf/raster.hpp"
+#include "jianxpdf/redact.hpp"
+#include "jianxpdf/result.hpp"
 
 namespace pw {
 
@@ -128,7 +128,7 @@ public:
                        const std::string& language, bool generatePdf, bool generateTxt,
                        const std::string& password = std::string()) = 0;
 
-    // ---- 编辑与批注类（数据类型见 jianpdf/edit.hpp） ----
+    // ---- 编辑与批注类（数据类型见 jianxpdf/edit.hpp） ----
     // 坐标统一是“页面显示空间 pt”（原点在页面左上、y 向下），与预览区和 OCR 一致。
 
     // 加批注：高亮 / 下划线 / 删除线 / 波浪线 / 便签 / 文本框 / 手绘。

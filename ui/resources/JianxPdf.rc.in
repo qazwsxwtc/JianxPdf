@@ -1,8 +1,8 @@
-IDI_ICON1 ICON "JianPdf.ico"
+IDI_ICON1 ICON "JianxPdf.ico"
 
 1 VERSIONINFO
- FILEVERSION @JIANPDF_VERSION_MAJOR@,@JIANPDF_VERSION_MINOR@,@JIANPDF_VERSION_PATCH@,0
- PRODUCTVERSION @JIANPDF_VERSION_MAJOR@,@JIANPDF_VERSION_MINOR@,@JIANPDF_VERSION_PATCH@,0
+ FILEVERSION @JIANXPDF_VERSION_MAJOR@,@JIANXPDF_VERSION_MINOR@,@JIANXPDF_VERSION_PATCH@,0
+ PRODUCTVERSION @JIANXPDF_VERSION_MAJOR@,@JIANXPDF_VERSION_MINOR@,@JIANXPDF_VERSION_PATCH@,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -14,12 +14,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "wangtc"
-            VALUE "FileDescription", "JianPdf - PDF/Word converter and previewer"
+            VALUE "FileDescription", "JianxPdf - PDF/Word converter and previewer"
             VALUE "FileVersion", "@PROJECT_VERSION@"
-            VALUE "InternalName", "JianPdf"
+            VALUE "InternalName", "JianxPdf"
             VALUE "LegalCopyright", "MIT; bundles MuPDF (AGPL-3.0 or Artifex commercial license)"
-            VALUE "OriginalFilename", "JianPdf.exe"
-            VALUE "ProductName", "JianPdf"
+            VALUE "OriginalFilename", "JianxPdf.exe"
+            VALUE "ProductName", "JianxPdf"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
         END
     END

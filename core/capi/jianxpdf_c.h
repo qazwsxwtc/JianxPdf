@@ -1,7 +1,7 @@
-#ifndef JIANPDF_C_H
-#define JIANPDF_C_H
+#ifndef JIANXPDF_C_H
+#define JIANXPDF_C_H
 
-// JianPdf 稳定 C ABI（库文件名沿用 JianPdf.dll）。
+// JianxPdf 稳定 C ABI（库文件名沿用 JianxPdf.dll）。
 //
 // 设计目的：UI（Qt）和未来的 web 壳（HTTP 服务 / WebView 桥 / FFI 到 Go、C#、Python）
 // 都只依赖这一层。所有函数返回值：0 = 成功，非 0 = pw::ErrorCode 的整数值。
@@ -96,7 +96,7 @@ PW_API int pw_pdf_watermark_position(pw_context* ctx, const char* path, const ch
 PW_API int pw_pdf_image_watermark(pw_context* ctx, const char* path, const char* output,
                                   const char* image, float opacity, float scale, int tile);
 
-// 加密（AES-128）；permissions 用 JIANPDF_PERM_* 位组合，0 = 全部禁止
+// 加密（AES-128）；permissions 用 JIANXPDF_PERM_* 位组合，0 = 全部禁止
 PW_API int pw_pdf_encrypt(pw_context* ctx, const char* path, const char* output,
                           const char* user_password, const char* owner_password, int permissions);
 // 解密（去掉加密）；受保护文档需先 pw_set_pdf_password
@@ -118,13 +118,13 @@ PW_API const char* pw_ocr_capability(pw_context* ctx);
 // ---------------------------------------------------------------------------
 
 // 批注类型（pw_pdf_annotate 的 kind 参数）
-#define JIANPDF_ANNOT_HIGHLIGHT 0
-#define JIANPDF_ANNOT_UNDERLINE 1
-#define JIANPDF_ANNOT_STRIKEOUT 2
-#define JIANPDF_ANNOT_SQUIGGLY 3
-#define JIANPDF_ANNOT_NOTE 4
-#define JIANPDF_ANNOT_FREETEXT 5
-#define JIANPDF_ANNOT_INK 6
+#define JIANXPDF_ANNOT_HIGHLIGHT 0
+#define JIANXPDF_ANNOT_UNDERLINE 1
+#define JIANXPDF_ANNOT_STRIKEOUT 2
+#define JIANXPDF_ANNOT_SQUIGGLY 3
+#define JIANXPDF_ANNOT_NOTE 4
+#define JIANXPDF_ANNOT_FREETEXT 5
+#define JIANXPDF_ANNOT_INK 6
 
 // 加一条批注。text 用于便签/文本框；color 形如 "#FF0000"（NULL = 默认色）；
 // author 可为 NULL；opacity 取 0..1；ink 仅手绘用，格式 "x1,y1;x2,y2;x3,y3|..."（
@@ -201,17 +201,17 @@ PW_API int pw_pdf_set_outline(pw_context* ctx, const char* path, const char* out
                               const char* const* specs, int count);
 
 // 权限位（与 PDF 规范一致，1 表示允许）
-#define JIANPDF_PERM_PRINT (1 << 2)
-#define JIANPDF_PERM_MODIFY (1 << 3)
-#define JIANPDF_PERM_COPY (1 << 4)
-#define JIANPDF_PERM_ANNOTATE (1 << 5)
-#define JIANPDF_PERM_FORM (1 << 8)
-#define JIANPDF_PERM_ASSEMBLE (1 << 10)
-#define JIANPDF_PERM_PRINT_HQ (1 << 11)
-#define JIANPDF_PERM_ALL                                                                          \
-    (JIANPDF_PERM_PRINT | JIANPDF_PERM_MODIFY | JIANPDF_PERM_COPY | JIANPDF_PERM_ANNOTATE |        \
-     JIANPDF_PERM_FORM | JIANPDF_PERM_ASSEMBLE | JIANPDF_PERM_PRINT_HQ)
-#define JIANPDF_PERM_NONE 0
+#define JIANXPDF_PERM_PRINT (1 << 2)
+#define JIANXPDF_PERM_MODIFY (1 << 3)
+#define JIANXPDF_PERM_COPY (1 << 4)
+#define JIANXPDF_PERM_ANNOTATE (1 << 5)
+#define JIANXPDF_PERM_FORM (1 << 8)
+#define JIANXPDF_PERM_ASSEMBLE (1 << 10)
+#define JIANXPDF_PERM_PRINT_HQ (1 << 11)
+#define JIANXPDF_PERM_ALL                                                                          \
+    (JIANXPDF_PERM_PRINT | JIANXPDF_PERM_MODIFY | JIANXPDF_PERM_COPY | JIANXPDF_PERM_ANNOTATE |        \
+     JIANXPDF_PERM_FORM | JIANXPDF_PERM_ASSEMBLE | JIANXPDF_PERM_PRINT_HQ)
+#define JIANXPDF_PERM_NONE 0
 
 PW_API void pw_free(void* p);
 
@@ -219,4 +219,4 @@ PW_API void pw_free(void* p);
 }
 #endif
 
-#endif  // JIANPDF_C_H
+#endif  // JIANXPDF_C_H

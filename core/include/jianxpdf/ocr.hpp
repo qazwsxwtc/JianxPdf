@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "jianpdf/raster.hpp"
-#include "jianpdf/result.hpp"
+#include "jianxpdf/raster.hpp"
+#include "jianxpdf/result.hpp"
 
 namespace pw {
 

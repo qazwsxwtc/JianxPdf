@@ -1,20 +1,20 @@
 // MuPDF 后端。
-// 仅在 CMake 里 JIANPDF_WITH_MUPDF=ON 且找到 SDK 时参与编译。
+// 仅在 CMake 里 JIANXPDF_WITH_MUPDF=ON 且找到 SDK 时参与编译。
 //
 // 说明：MuPDF 的 C API 在不同发行版之间偶有签名调整（尤其 fz_show_string / 文档写入器），
 // 这里用的是 1.23+ / 1.24+ 常见签名；如果你手上的 SDK 版本不同，编译器会直接指出位置，
 // 按提示改参数即可，接口层（IPdfBackend）不用动。
 
-#include "jianpdf/pdf_backend.hpp"
-#include "jianpdf/i18n.hpp"
-#include "jianpdf/signature.hpp"
+#include "jianxpdf/pdf_backend.hpp"
+#include "jianxpdf/i18n.hpp"
+#include "jianxpdf/signature.hpp"
 
-#if defined(JIANPDF_HAVE_MUPDF)
+#if defined(JIANXPDF_HAVE_MUPDF)
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
-#if defined(JIANPDF_HAVE_OPENSSL)
+#if defined(JIANXPDF_HAVE_OPENSSL)
 // 只用到 crypto（读 .pfx、生成 PKCS#7、校验摘要），不碰 TLS，所以不需要 libssl。
 #include <openssl/bio.h>
 #include <openssl/cms.h>
@@ -37,8 +37,8 @@
 #include <string>
 #include <vector>
 
-#include "jianpdf/ocr.hpp"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/ocr.hpp"
+#include "jianxpdf/path_util.hpp"
 #include "redact_detect.hpp"
 
 namespace pw {
@@ -2332,7 +2332,7 @@ Status writeAnnots(fz_context* ctx, const fs::path& input, const fs::path& outpu
             if (spec.opacity >= 0.0 && spec.opacity <= 1.0) {
                 pdf_set_annot_opacity(ctx, annot, static_cast<float>(spec.opacity));
             }
-            pdf_set_annot_author(ctx, annot, spec.author.empty() ? "JianPdf" : spec.author.c_str());
+            pdf_set_annot_author(ctx, annot, spec.author.empty() ? "JianxPdf" : spec.author.c_str());
             if (!skipUpdate) pdf_update_annot(ctx, annot);
         }
         fz_catch(ctx) {
@@ -4752,7 +4752,7 @@ std::shared_ptr<IPdfBackend> makeMuPdfBackend(const Config& config) {
 // 这样既不依赖 MuPDF 编译时带 OpenSSL 支持（vcpkg 的包默认没带），
 // 也不用做字节级的 PDF 手术。
 // ===========================================================================
-#if defined(JIANPDF_HAVE_OPENSSL)
+#if defined(JIANXPDF_HAVE_OPENSSL)
 
 namespace {
 
@@ -5913,9 +5913,9 @@ Result<std::vector<SignatureInfo>> verifySignatures(const fs::path& input,
     return out;
 }
 
-#endif  // JIANPDF_HAVE_OPENSSL
+#endif  // JIANXPDF_HAVE_OPENSSL
 
 }  // namespace pw
 
-#endif  // JIANPDF_HAVE_MUPDF
+#endif  // JIANXPDF_HAVE_MUPDF
 

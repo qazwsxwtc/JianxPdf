@@ -4,7 +4,7 @@
 //      能被构造且校验逻辑正常
 //   3) 任务队列带密码的转换真能跑完（可选，传密码参数才跑）
 //   4) 把主窗口和各对话框 grab() 成 PNG，供人眼核查布局
-// 只在 JIANPDF_BUILD_UI_SMOKE=ON 时编进来。
+// 只在 JIANXPDF_BUILD_UI_SMOKE=ON 时编进来。
 #include <QTableWidget>
 #include "I18nUi.h"
 #include <QAction>
@@ -86,9 +86,9 @@
 #include "SignaturePad.h"
 #include "WatermarkDialog.h"
 #include "RedactDialog.h"
-#include "jianpdf/converter.hpp"
-#include "jianpdf/job.hpp"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/converter.hpp"
+#include "jianxpdf/job.hpp"
+#include "jianxpdf/path_util.hpp"
 
 namespace {
 
@@ -110,14 +110,14 @@ int main(int argc, char** argv) {
     // 视图状态会写到 QSettings 的 INI 里；冒烟测试把它指到临时目录，
     // 免得覆盖用户真实布局，也让"重开一次"能拿到刚写下的状态
     const QString settingsDir = QDir::cleanPath(
-        QDir::temp().filePath(QStringLiteral("jianpdf-ui-smoke-settings")));
+        QDir::temp().filePath(QStringLiteral("jianxpdf-ui-smoke-settings")));
     QDir(settingsDir).removeRecursively();
     QDir().mkpath(settingsDir);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
     // 冒烟里会 close() 主窗口再造第二个来验证持久化，别让 Qt 因此直接退出进程
     app.setQuitOnLastWindowClosed(false);
 
-    pw::Config config = pw::loadConfig(pw::fsPath("JianPdf.ini"));
+    pw::Config config = pw::loadConfig(pw::fsPath("JianxPdf.ini"));
     auto converter = std::make_shared<pw::Converter>(config);
     auto jobs = std::make_shared<pw::JobQueue>(converter);
 
@@ -241,7 +241,7 @@ int main(int argc, char** argv) {
     if (autoUpdate != nullptr) {
         // 「永不再提示」= 关掉这个开关：必须落到 INI，重启后就不该再自动提示
         QSettings settings(QSettings::IniFormat, QSettings::UserScope,
-                           QStringLiteral("JianPdf"), QStringLiteral("JianPdf"));
+                           QStringLiteral("JianxPdf"), QStringLiteral("JianxPdf"));
         autoUpdate->setChecked(false);
         check(settings.value(QStringLiteral("update/neverCheck")).toBool(),
               TR("关掉“启动时自动检查更新”会写进 INI（重启后不再自动提示）"));
@@ -249,7 +249,7 @@ int main(int argc, char** argv) {
         check(!settings.value(QStringLiteral("update/neverCheck")).toBool(),
               TR("重新勾上会撤掉 INI 里的“永不再提示”标记"));
     }
-    check(QString::fromLatin1(JIANPDF_APP_VERSION) == QStringLiteral("0.0.12"),
+    check(QString::fromLatin1(JIANXPDF_APP_VERSION) == QStringLiteral("0.0.12"),
           TR("关于窗口写的版本号是 0.0.12"));
 
     // 版本检查只比版本号、不比字符串：v 前缀要忽略，"0.0.10" 要大于 "0.0.9"
@@ -481,7 +481,7 @@ int main(int argc, char** argv) {
 
     // 转换窗口：列表能收拖入、有 0–100 进度条；真跑一遍 pdf -> docx，进度要能收到 100%
     if (!sample.isEmpty()) {
-        const QString convOut = QDir::temp().filePath(QStringLiteral("jianpdf-convert-dialog-smoke"));
+        const QString convOut = QDir::temp().filePath(QStringLiteral("jianxpdf-convert-dialog-smoke"));
         QDir(convOut).removeRecursively();
         QDir().mkpath(convOut);
 
@@ -841,7 +841,7 @@ int main(int argc, char** argv) {
 
     // ---- 转换多线程：N 个 pdf->docx 并行真跑，验证线程池上限与全部完成 ----
     if (!sample.isEmpty()) {
-        const QString convDir = QDir::temp().filePath(QStringLiteral("jianpdf-conv-smoke"));
+        const QString convDir = QDir::temp().filePath(QStringLiteral("jianxpdf-conv-smoke"));
         QDir(convDir).removeRecursively();
         QDir().mkpath(convDir);
         const int n = 6;
@@ -1627,7 +1627,7 @@ int main(int argc, char** argv) {
             }
             check(batchMenu != nullptr && batchOps == 9, TR("批量菜单挂着 9 个操作"));
             if (!sample.isEmpty()) {
-                const QString batchDir = QDir::temp().filePath(QStringLiteral("jianpdf-batch-smoke"));
+                const QString batchDir = QDir::temp().filePath(QStringLiteral("jianxpdf-batch-smoke"));
                 QDir(batchDir).removeRecursively();
                 QDir().mkpath(batchDir);
                 // 三份同内容不同名的 PDF：验证并行出件互不覆盖

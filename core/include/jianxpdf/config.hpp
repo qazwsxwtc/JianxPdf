@@ -9,7 +9,7 @@ namespace pw {
 namespace fs = std::filesystem;
 
 // 全部外部依赖路径都从这里注入，core 里不出现任何硬编码路径。
-// 解析优先级：命令行/代码显式设置 > 环境变量 > 可执行文件同目录 JianPdf.ini
+// 解析优先级：命令行/代码显式设置 > 环境变量 > 可执行文件同目录 JianxPdf.ini
 //            > 注册表（LibreOffice 安装信息）> 常见安装目录 > PATH
 struct Config {
     fs::path executableDir;      // 可执行文件所在目录
@@ -27,7 +27,7 @@ struct Config {
     bool libreOfficeConfigured() const { return !libreOfficePath.empty(); }
 };
 
-// exePath: 用于定位同目录 JianPdf.ini 与默认 workDir。
+// exePath: 用于定位同目录 JianxPdf.ini 与默认 workDir。
 // configFile: 显式指定的 ini；为空则按上面优先级自动查找。
 Config loadConfig(const fs::path& exePath, const fs::path& configFile = {});
 

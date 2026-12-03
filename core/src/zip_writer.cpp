@@ -1,10 +1,10 @@
 #include "zip_writer.hpp"
-#include "jianpdf/i18n.hpp"
+#include "jianxpdf/i18n.hpp"
 
 #include <cstdint>
 #include <fstream>
 #include <vector>
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/path_util.hpp"
 
 namespace pw {
 namespace detail {

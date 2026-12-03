@@ -17,7 +17,7 @@
 #include <QVBoxLayout>
 
 #include "DialogCommon.h"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/path_util.hpp"
 
 namespace {
 

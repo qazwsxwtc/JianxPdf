@@ -1,4 +1,4 @@
-  架构说明（产品名 简牍Pdf，工程标识沿用 jianpdf）
+  架构说明（产品名 简牍Pdf，工程标识沿用 jianxpdf）
 
    分层与依赖方向
 
@@ -8,7 +8,7 @@
 │  只画界面    │   │  批处理/调试  │   │  HTTP 服务 / WebView   │
 └──────┬───────┘   └──────┬───────┘   └──────────┬─────────────┘
        │                  │                      │
-       │  C++ 直接调用     │                      │  C ABI (JianPdf.dll)
+       │  C++ 直接调用     │                      │  C ABI (JianxPdf.dll)
        └────────┬─────────┘                      │
                 ▼                                ▼
         ┌───────────────────────────────────────────────┐
@@ -26,9 +26,9 @@
 依赖只能从上往下走。`core` 里出现 ` include <Q...>` 就是违规——这是整个方案能换 web 壳的前提。
 
 数字签名是 core 里唯一**不经 `IPdfBackend`** 的能力：它不操作"页面"，而是操作"整个文件的字节"，
-所以放在 `core/include/jianpdf/signature.hpp` 的四个自由函数里（`signatureAvailable` /
+所以放在 `core/include/jianxpdf/signature.hpp` 的四个自由函数里（`signatureAvailable` /
 `readCertificate` / `signPdf` / `verifySignatures`），实现落在 `pdf_backend_mupdf.cpp` 末尾，
-由 `JIANPDF_HAVE_OPENSSL` 控制；没编 OpenSSL 时 `pdf_sign_stub.cpp` 返回 `BackendMissing`。
+由 `JIANXPDF_HAVE_OPENSSL` 控制；没编 OpenSSL 时 `pdf_sign_stub.cpp` 返回 `BackendMissing`。
 
    关键决策与取舍
 
@@ -154,14 +154,14 @@ enum class ErrorCode : int { Ok, InvalidArgument, IoError, Unsupported,
 
    web 壳怎么接（三条路，按需选）
 
-1. **本地 HTTP 服务**（最稳）：写一个几十行的 C++/Rust 服务进程，`dlopen`/链接 `JianPdf.dll`，
+1. **本地 HTTP 服务**（最稳）：写一个几十行的 C++/Rust 服务进程，`dlopen`/链接 `JianxPdf.dll`，
    暴露 `POST /convert`、`GET /pdf/{id}/pages/{n}.png`、`POST /merge`。前端只吃 HTTP。
    需要补的是：任务持久化、文件生命周期回收、鉴权、并发上限。
 2. **WebView 桥**：Qt WebEngine / 系统 WebView 里，用 `QWebChannel` 或 URL scheme handler
    把 `converter` 的调用桥接给 JS。适合"还是本地桌面应用，只是界面改成 HTML"。
-3. **FFI 直连**：Go(cgo)/C (PInvoke)/Python(ctypes) 直接调 `JianPdf.dll`。
+3. **FFI 直连**：Go(cgo)/C (PInvoke)/Python(ctypes) 直接调 `JianxPdf.dll`。
 
-三条路都只需要 `capi/jianpdf_c.h`，不需要知道 core 里长什么样。
+三条路都只需要 `capi/jianxpdf_c.h`，不需要知道 core 里长什么样。
 
    OCR 的两层抽象（引擎 + backend 方法）
 
@@ -259,7 +259,7 @@ PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换�
   --nofirststartwizard --nolockcheck --nodefault -env:UserInstallation=<workDir>/lo-profile`，
   和 `convert()` 用同一套——不然裸 `--version` 会去碰默认 profile，把启动向导再拉出来一遍。
 
-实测：启动 `JianPdf.exe` 后 4 秒内 `soffice` / `soffice.bin` 进程数为 0。
+实测：启动 `JianxPdf.exe` 后 4 秒内 `soffice` / `soffice.bin` 进程数为 0。
 
    就地编辑：为什么"改几次不崩"和"不跳回首页"要单独讲
 

@@ -14,10 +14,10 @@
 #include <QVBoxLayout>
 
 #include "DialogCommon.h"
-#include "jianpdf/page_selection.hpp"
+#include "jianxpdf/page_selection.hpp"
 
 #include <filesystem>
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/path_util.hpp"
 
 ExtractDialog::ExtractDialog(std::shared_ptr<pw::IPdfBackend> backend, const QStringList& candidates,
                              const QString& current, QWidget* parent)

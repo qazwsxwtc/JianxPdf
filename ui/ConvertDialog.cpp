@@ -18,8 +18,8 @@
 #include "DropListWidget.h"
 #include "DialogCommon.h"
 #include "I18nUi.h"
-#include "jianpdf/job.hpp"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/job.hpp"
+#include "jianxpdf/path_util.hpp"
 
 namespace {
 
@@ -277,7 +277,7 @@ void ConvertDialog::startConversion() {
         QMessageBox::critical(
             this, TR("没有 LibreOffice"),
             TR("没有 LibreOffice，Word/文档 转 PDF 无法进行。\n\n"
-               "请先安装 LibreOffice；已安装的话，在 JianPdf.ini 里加一行 "
+               "请先安装 LibreOffice；已安装的话，在 JianxPdf.ini 里加一行 "
                "libre_office=<soffice.exe 或 LibreOffice 目录>，"
                "或设置环境变量 PW_LIBREOFFICE_PATH。\n\n"
                "PDF 转 Word 不需要 LibreOffice，把目标格式改成 docx 即可继续。"));

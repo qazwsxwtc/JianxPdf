@@ -1,5 +1,5 @@
-#include "jianpdf/page_selection.hpp"
-#include "jianpdf/i18n.hpp"
+#include "jianxpdf/page_selection.hpp"
+#include "jianxpdf/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>

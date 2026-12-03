@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "jianpdf/config.hpp"
-#include "jianpdf/result.hpp"
+#include "jianxpdf/config.hpp"
+#include "jianxpdf/result.hpp"
 
 namespace pw {
 namespace detail {

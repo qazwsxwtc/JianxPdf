@@ -14,10 +14,10 @@
 #include "AppIcon.h"
 #include "I18nUi.h"
 #include "MainWindow.h"
-#include "jianpdf/converter.hpp"
-#include "jianpdf/i18n.hpp"
-#include "jianpdf/job.hpp"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/converter.hpp"
+#include "jianxpdf/i18n.hpp"
+#include "jianxpdf/job.hpp"
+#include "jianxpdf/path_util.hpp"
 
 namespace {
 
@@ -62,12 +62,12 @@ int main(int argc, char** argv) {
 
     QApplication app(argc, argv);
     // 只设 applicationName（内部标识/QSettings 用）；不要设 applicationDisplayName，
-    // 否则 Qt 会把它拼到窗口标题后面，变成 "JianPdf — … - JianPdf"。
-    QApplication::setApplicationName(QStringLiteral("JianPdf"));
+    // 否则 Qt 会把它拼到窗口标题后面，变成 "JianxPdf — … - JianxPdf"。
+    QApplication::setApplicationName(QStringLiteral("JianxPdf"));
     // 任务栏 / 标题栏 / Alt-Tab 用的图标（logo 已编进 :/icons 资源）
     QApplication::setWindowIcon(appIcon());
 
-    // 配置与 core 完全一致：同目录 JianPdf.ini / 环境变量 / 注册表自动探测
+    // 配置与 core 完全一致：同目录 JianxPdf.ini / 环境变量 / 注册表自动探测
     pw::Config config =
         pw::loadConfig(pw::fsPath(QApplication::applicationFilePath().toUtf8().toStdString()));
 

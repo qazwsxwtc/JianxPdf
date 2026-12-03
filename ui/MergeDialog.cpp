@@ -19,7 +19,7 @@
 
 #include "DialogCommon.h"
 #include "DropListWidget.h"
-#include "jianpdf/path_util.hpp"
+#include "jianxpdf/path_util.hpp"
 
 namespace {
 const char* kPathKey = "pdfPath";

@@ -5,7 +5,7 @@
 #include <QDialog>
 #include <QString>
 
-#include <jianpdf/pdf_backend.hpp>
+#include <jianxpdf/pdf_backend.hpp>
 
 class QCheckBox;
 class QComboBox;

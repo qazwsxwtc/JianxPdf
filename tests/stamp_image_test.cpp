@@ -10,8 +10,8 @@
 
 #include <mupdf/fitz.h>
 
-#include "jianpdf/config.hpp"
-#include "jianpdf/pdf_backend.hpp"
+#include "jianxpdf/config.hpp"
+#include "jianxpdf/pdf_backend.hpp"
 
 namespace fs = std::filesystem;
 using namespace pw;
@@ -73,7 +73,7 @@ std::string describe(const Rgb& c) {
 }  // namespace
 
 int main() {
-    const fs::path dir = fs::temp_directory_path() / "jianpdf_stamp_test";
+    const fs::path dir = fs::temp_directory_path() / "jianxpdf_stamp_test";
     std::error_code ec;
     fs::create_directories(dir, ec);
 

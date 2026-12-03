@@ -20,8 +20,8 @@
 
 #include "I18nUi.h"
 #include "PdfViewWidget.h"
-#include "jianpdf/redact.hpp"
-#include "jianpdf/result.hpp"
+#include "jianxpdf/redact.hpp"
+#include "jianxpdf/result.hpp"
 
 // ---------------------------------------------------------------------------
 // 「在预览里框选」的进入/退出（批注 / 超链接 / 替换图片 / 手写签名共用）。

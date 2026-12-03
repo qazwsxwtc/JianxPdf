@@ -10,9 +10,9 @@
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
-#include "jianpdf/config.hpp"
-#include "jianpdf/pdf_backend.hpp"
-#include "jianpdf/redact.hpp"
+#include "jianxpdf/config.hpp"
+#include "jianxpdf/pdf_backend.hpp"
+#include "jianxpdf/redact.hpp"
 
 namespace fs = std::filesystem;
 using namespace pw;
@@ -80,7 +80,7 @@ bool makeSamplePdf(const fs::path& path, bool withSensitive) {
 }
 
 std::string pageTextOf(const std::string& pdf) {
-    Config config = loadConfig(fs::path("C:/fake/jianpdf.exe"));
+    Config config = loadConfig(fs::path("C:/fake/jianxpdf.exe"));
     auto backend = makePdfBackend(config);
     if (!backend) return std::string();
     auto opened = backend->open(pdf);
@@ -93,14 +93,14 @@ std::string pageTextOf(const std::string& pdf) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    // 手动检查入口：jianpdf_redact_test <某个真实 PDF>
+    // 手动检查入口：jianxpdf_redact_test <某个真实 PDF>
     if (argc > 1) {
-        Config cfg = loadConfig(fs::path("C:/fake/jianpdf.exe"));
+        Config cfg = loadConfig(fs::path("C:/fake/jianxpdf.exe"));
         auto realBackend = makePdfBackend(cfg);
         RedactOptions realOptions;
         realOptions.kinds = kRedactAllKinds;
         RedactReport realReport;
-        const fs::path realOut = fs::temp_directory_path() / "jianpdf_redact_manual.pdf";
+        const fs::path realOut = fs::temp_directory_path() / "jianxpdf_redact_manual.pdf";
         const Status realStatus =
             realBackend->redactSensitive(argv[1], realOut, realOptions, std::string(),
                                          &realReport);
@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
         return realStatus.ok() ? 0 : 1;
     }
 
-    const fs::path dir = fs::temp_directory_path() / "jianpdf_redact_test";
+    const fs::path dir = fs::temp_directory_path() / "jianxpdf_redact_test";
     std::error_code ec;
     fs::create_directories(dir, ec);
     const fs::path src = dir / "sample.pdf";
@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
     if (!made) return 1;
 
 
-    Config config = loadConfig(fs::path("C:/fake/jianpdf.exe"));
+    Config config = loadConfig(fs::path("C:/fake/jianxpdf.exe"));
     auto backend = makePdfBackend(config);
     check(backend != nullptr && backend->available(), "PDF 后端可用");
 

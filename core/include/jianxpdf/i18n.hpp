@@ -23,7 +23,7 @@ extern const int kEntryCount;
 // Auto = 跟随系统（Windows 显示语言是中文就用中文，否则用英文）
 enum class Lang { Auto, Zh, En };
 
-// 读 JianPdf.ini 的 language=auto|zh|en，并据系统语言算出当前生效语言。
+// 读 JianxPdf.ini 的 language=auto|zh|en，并据系统语言算出当前生效语言。
 // 程序启动最早期调用一次；重复调用无副作用。
 void load();
 
