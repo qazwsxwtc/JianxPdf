@@ -1,6 +1,6 @@
 // 自动生成的文案表：中文原文 -> English。改文案请改这张表，别改代码里的中文 key。
 // 生成脚本见仓库外；表里查不到就回落中文原文，所以漏译只会显示中文，不会崩。
-#include "pdfword/i18n.hpp"
+#include "jianpdf/i18n.hpp"
 
 namespace pw {
 namespace i18n {
@@ -66,7 +66,7 @@ const Entry kEntries[] = {
     {"PDF 后端: ", "PDF backend: "},
     {"PDF 后端: 检测中…", "PDF backend: detecting…"},
     {"PDF 后端不可用（", "PDF backend unavailable ("},
-    {"PDF 后端不可用：%1\\n\\n构建时启用 -DPDFWORD_WITH_MUPDF=ON 并指定 MuPDF SDK 路径。", "PDF backend unavailable: %1\\n\\nBuild with -DPDFWORD_WITH_MUPDF=ON and point it at the MuPDF SDK."},
+    {"PDF 后端不可用：%1\\n\\n构建时启用 -DJIANPDF_WITH_MUPDF=ON 并指定 MuPDF SDK 路径。", "PDF backend unavailable: %1\\n\\nBuild with -DJIANPDF_WITH_MUPDF=ON and point it at the MuPDF SDK."},
     {"PDF 密码", "PDF password"},
     {"PDF 工具(&P)", "PDF Tools(&P)"},
     {"PDF 生成完成: ", "PDF written: "},
@@ -74,7 +74,7 @@ const Entry kEntries[] = {
     {"PDF 输出：", "PDF output:"},
     {"PDF 页数为 0", "the PDF has 0 pages"},
     {"PNG / JPG，透明底 PNG 效果最好", "PNG / JPG; transparent PNG looks best"},
-    {"Pdf-Toolkit — PDF/Word 转换与预览", "Pdf-Toolkit — PDF/Word conversion and preview"},
+    {"简牍Pdf — PDF/Word 转换与预览", "JianPdf — PDF/Word conversion and preview"},
     {"Windows OCR 失败: ", "Windows OCR failed: "},
     {"Windows OCR（可用）：语言 ", "Windows OCR (available): languages "},
     {"[空白页 %1×%2pt]", "[blank page %1×%2pt]"},
@@ -191,8 +191,10 @@ const Entry kEntries[] = {
     {"共 %1 页，填页码范围后抽取", "%1 page(s); enter a page range to extract"},
     {"共 %1 页，将抽取 %2 页（%3）", "%1 page(s) in total; %2 will be extracted (%3)"},
     {"共 %1 页｜空白页 %2｜旋转 %3｜裁剪 %4", "%1 page(s) | blank %2 | rotated %3 | cropped %4"},
-    {"关于 Pdf-Toolkit", "About Pdf-Toolkit"},
-    {"关于 Pdf-Toolkit…", "About Pdf-Toolkit…"},
+    {"关于 简牍Pdf", "About JianPdf"},
+    {"关于 简牍Pdf…", "About JianPdf…"},
+    {"简牍Pdf", "JianPdf"},
+    {"<h3>简牍Pdf</h3>", "<h3>JianPdf</h3>"},
     {"关键词", "Keywords"},
     {"关闭", "Close"},
     {"其中 PDF %1 个、其他文档 %2 个。", "%1 PDF, %2 other document(s)."},
@@ -524,7 +526,7 @@ const Entry kEntries[] = {
     {"未选中页面", "No page selected"},
     {"未配置", "not configured"},
     {"权限", "Permissions"},
-    {"构建时未启用 MuPDF（CMake 选项 PDFWORD_WITH_MUPDF=OFF 或未找到 SDK）", "built without MuPDF (CMake option PDFWORD_WITH_MUPDF=OFF, or the SDK was not found)"},
+    {"构建时未启用 MuPDF（CMake 选项 JIANPDF_WITH_MUPDF=OFF 或未找到 SDK）", "built without MuPDF (CMake option JIANPDF_WITH_MUPDF=OFF, or the SDK was not found)"},
     {"查找", "Find"},
     {"查找「%1」命中 %2 处", "\"%1\" matched %2 time(s)"},
     {"查找内容为空", "the search text is empty"},
@@ -998,8 +1000,8 @@ const Entry kEntries[] = {
     {"PDF 转 Word 不需要 LibreOffice。", "PDF → Word does not need LibreOffice."},
     {"没有 LibreOffice：Word/文档 转 PDF 无法进行", "No LibreOffice: Word/document → PDF cannot run"},
     {"没有 LibreOffice", "No LibreOffice"},
-    {"没有 LibreOffice，Word/文档 转 PDF 无法进行。\n\n请先安装 LibreOffice；已安装的话，在 pdfword.ini 里加一行 libre_office=<soffice.exe 或 LibreOffice 目录>，或设置环境变量 PW_LIBREOFFICE_PATH。\n\nPDF 转 Word 不需要 LibreOffice，仍可继续使用。", "No LibreOffice, so Word/document → PDF cannot run.\n\nInstall LibreOffice first; if it is already installed, add a line libre_office=<soffice.exe or the LibreOffice folder> to pdfword.ini, or set the PW_LIBREOFFICE_PATH environment variable.\n\nPDF → Word does not need LibreOffice and still works."},
-    {"没有 LibreOffice，Word/文档 转 PDF 无法进行。\n\n请先安装 LibreOffice；已安装的话，在 pdfword.ini 里加一行 libre_office=<soffice.exe 或 LibreOffice 目录>，或设置环境变量 PW_LIBREOFFICE_PATH。\n\nPDF 转 Word 不需要 LibreOffice，把目标格式改成 docx 即可继续。", "No LibreOffice, so Word/document → PDF cannot run.\n\nInstall LibreOffice first; if it is already installed, add a line libre_office=<soffice.exe or the LibreOffice folder> to pdfword.ini, or set the PW_LIBREOFFICE_PATH environment variable.\n\nPDF → Word does not need LibreOffice; switch the target format to docx to continue."},
+    {"没有 LibreOffice，Word/文档 转 PDF 无法进行。\n\n请先安装 LibreOffice；已安装的话，在 JianPdf.ini 里加一行 libre_office=<soffice.exe 或 LibreOffice 目录>，或设置环境变量 PW_LIBREOFFICE_PATH。\n\nPDF 转 Word 不需要 LibreOffice，仍可继续使用。", "No LibreOffice, so Word/document → PDF cannot run.\n\nInstall LibreOffice first; if it is already installed, add a line libre_office=<soffice.exe or the LibreOffice folder> to JianPdf.ini, or set the PW_LIBREOFFICE_PATH environment variable.\n\nPDF → Word does not need LibreOffice and still works."},
+    {"没有 LibreOffice，Word/文档 转 PDF 无法进行。\n\n请先安装 LibreOffice；已安装的话，在 JianPdf.ini 里加一行 libre_office=<soffice.exe 或 LibreOffice 目录>，或设置环境变量 PW_LIBREOFFICE_PATH。\n\nPDF 转 Word 不需要 LibreOffice，把目标格式改成 docx 即可继续。", "No LibreOffice, so Word/document → PDF cannot run.\n\nInstall LibreOffice first; if it is already installed, add a line libre_office=<soffice.exe or the LibreOffice folder> to JianPdf.ini, or set the PW_LIBREOFFICE_PATH environment variable.\n\nPDF → Word does not need LibreOffice; switch the target format to docx to continue."},
     {"pdf — Word/文档 转 PDF（需要 LibreOffice，当前不可用）", "pdf — Word/document → PDF (needs LibreOffice, currently unavailable)"},
     {"没有 LibreOffice：Word/文档 转 PDF 不可用（PDF 转 Word 仍可用）。", "No LibreOffice: Word/document → PDF is unavailable (PDF → Word still works)."},
     {"%1 已经是 PDF，跳过", "%1 is already a PDF; skipped"},
@@ -1032,7 +1034,7 @@ const Entry kEntries[] = {
     {"LibreOffice %1 安装包已下载：%2", "LibreOffice %1 installer downloaded: %2"},
     {"LibreOffice 下载完成", "LibreOffice download complete"},
     {"LibreOffice %1 安装程序已下载完成。", "The LibreOffice %1 installer has been downloaded."},
-    {"文件：%1\n\n现在安装吗？安装完成后请重启 Pdf-Toolkit，才能识别到 LibreOffice。", "File: %1\n\nInstall it now? Restart Pdf-Toolkit after installation so it can detect LibreOffice."},
+    {"文件：%1\n\n现在安装吗？安装完成后请重启 简牍Pdf，才能识别到 LibreOffice。", "File: %1\n\nInstall it now? Restart JianPdf after installation so it can detect LibreOffice."},
     {"立即安装", "Install now"},
     {"安装包已保留：", "Installer kept at: "},
     {"已启动 LibreOffice 安装程序：", "Started the LibreOffice installer: "},

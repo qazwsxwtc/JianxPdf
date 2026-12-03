@@ -1,6 +1,6 @@
-# 架构说明（产品名 Pdf-Toolkit，工程标识沿用 pdfword）
+  架构说明（产品名 简牍Pdf，工程标识沿用 jianpdf）
 
-## 分层与依赖方向
+   分层与依赖方向
 
 ```
 ┌──────────────┐   ┌──────────────┐   ┌────────────────────────┐
@@ -8,7 +8,7 @@
 │  只画界面    │   │  批处理/调试  │   │  HTTP 服务 / WebView   │
 └──────┬───────┘   └──────┬───────┘   └──────────┬─────────────┘
        │                  │                      │
-       │  C++ 直接调用     │                      │  C ABI (pdfword.dll)
+       │  C++ 直接调用     │                      │  C ABI (JianPdf.dll)
        └────────┬─────────┘                      │
                 ▼                                ▼
         ┌───────────────────────────────────────────────┐
@@ -23,22 +23,22 @@
         └────────────────┘      └──────────────────┘
 ```
 
-依赖只能从上往下走。`core` 里出现 `#include <Q...>` 就是违规——这是整个方案能换 web 壳的前提。
+依赖只能从上往下走。`core` 里出现 ` include <Q...>` 就是违规——这是整个方案能换 web 壳的前提。
 
 数字签名是 core 里唯一**不经 `IPdfBackend`** 的能力：它不操作"页面"，而是操作"整个文件的字节"，
-所以放在 `core/include/pdfword/signature.hpp` 的四个自由函数里（`signatureAvailable` /
+所以放在 `core/include/jianpdf/signature.hpp` 的四个自由函数里（`signatureAvailable` /
 `readCertificate` / `signPdf` / `verifySignatures`），实现落在 `pdf_backend_mupdf.cpp` 末尾，
-由 `PDFWORD_HAVE_OPENSSL` 控制；没编 OpenSSL 时 `pdf_sign_stub.cpp` 返回 `BackendMissing`。
+由 `JIANPDF_HAVE_OPENSSL` 控制；没编 OpenSSL 时 `pdf_sign_stub.cpp` 返回 `BackendMissing`。
 
-## 关键决策与取舍
+   关键决策与取舍
 
-### 1. PDF 能力为什么做成 `IPdfBackend` 抽象而不是直接调 MuPDF
+    1. PDF 能力为什么做成 `IPdfBackend` 抽象而不是直接调 MuPDF
 
 - 没 SDK 时能编译、能跑 UI（返回 `BackendMissing` 而不是崩溃），团队其他人不用先装依赖。
 - 以后想换 pdfium（渲染更快）或加密库，加一个 backend 实现即可，Converter/UI/web 壳都不用动。
 - 代价：多一层虚函数和一次 `shared_ptr` 间接，可以忽略。
 
-### 2. docx → pdf 为什么必须外挂 LibreOffice
+    2. docx → pdf 为什么必须外挂 LibreOffice
 
 纯 C++ 做 Word 排版引擎（分页、表格、断行、字体度量）是另一个量级的工程。LibreOffice headless
 是唯一低成本且版式可接受的路径。三个必须踩的坑，代码里已处理：
@@ -50,7 +50,7 @@
 - **产物校验**：退出码 0 不等于转换成功（过滤器不认的格式也会返回 0）。所以按
   `<stem>.<目标扩展名>` 检查文件是否真出现，再回读 stdout 报错。
 
-### 3. pdf → docx 为什么用自研 zip + OOXML，而不是引 zlib/libzip
+    3. pdf → docx 为什么用自研 zip + OOXML，而不是引 zlib/libzip
 
 OOXML 只要求合法 zip 容器。`docx` 里我们用 store（不压缩）方式写，零第三方依赖，
 换来的是体积大一点（纯文本可以忽略）。成本：约 150 行 zip writer + 120 行 OOXML 生成，
@@ -59,7 +59,7 @@ OOXML 只要求合法 zip 容器。`docx` 里我们用 store（不压缩）方�
 **明确的局限**：这条路只搬运文字、按行重组段落，**版式一定丢失**（表格变段落、图片丢失、
 段落缩进不做）。要保版式必须走"PDF → 图片 → OCR/版式分析"或者商业 SDK，不在本工程范围。
 
-### 3.5 页面操作为什么全部收敛成 `assemble(std::vector<PageRef>)`
+    3.5 页面操作为什么全部收敛成 `assemble(std::vector<PageRef>)`
 
 删除、重排、旋转、裁剪、插入空白页、插入其他 PDF 页、合并、拆分、抽取，看起来是七八个功能，
 本质都是同一件事：**输出 PDF 的每一页从哪来、带什么变换**。所以只有一个后端原语：
@@ -125,8 +125,8 @@ stepV = `(tw+size)*0.7071*1.45`，文字中点落在页内 ±2pt 才画，每页
 （`do_encrypt` / `permissions` / `upwd_utf8` / `opwd_utf8`，压缩额外 `pdf_subset_fonts` +
 `do_garbage=3`）→ 另存。
 
-### 4. 为什么单独做一个 C ABI 层
-web 壳可能用 Rust/Go/C#/Python，也可能只是一个本地 HTTP 服务进程。暴露 C++ 类会带来
+    4. 为什么单独做一个 C ABI 层
+web 壳可能用 Rust/Go/C /Python，也可能只是一个本地 HTTP 服务进程。暴露 C++ 类会带来
 ABI 不稳定（STL 版本、异常、内存归属）三大问题。C ABI 这层把这些问题按死：
 
 - 只传 `const char*` / POD，字符串 UTF-8；
@@ -134,7 +134,7 @@ ABI 不稳定（STL 版本、异常、内存归属）三大问题。C ABI 这层
 - 调用方拿到需要释放的内存，统一用 `pw_free()`；
 - 每个线程各自 `pw_context_create()`，不做全局状态。
 
-### 5. 线程模型
+    5. 线程模型
 
 - `JobQueue` 单 worker 串行执行。为什么串行：LibreOffice 本身就倾向单实例复用 profile，
   并发跑多个 headless 会互相抢 profile（或需要多个 profile 目录，内存吃不消）。
@@ -142,7 +142,7 @@ ABI 不稳定（STL 版本、异常、内存归属）三大问题。C ABI 这层
 - UI 侧不在 worker 线程碰控件，一律 `QMetaObject::invokeMethod(..., QueuedConnection)` 回主线程。
 - 取消语义：只有排队中的任务能真取消；已进入 LibreOffice 的任务会跑完（骨架阶段不强杀）。
 
-## 错误模型
+   错误模型
 
 ```cpp
 enum class ErrorCode : int { Ok, InvalidArgument, IoError, Unsupported,
@@ -152,18 +152,18 @@ enum class ErrorCode : int { Ok, InvalidArgument, IoError, Unsupported,
 `BackendMissing` 与 `IoError` 必须区分开：前者是"环境没配好"（提示用户去装依赖/填 ini），
 后者是"文件本身有问题"。UI 和 web 壳的错误提示直接依赖这个区分。
 
-## web 壳怎么接（三条路，按需选）
+   web 壳怎么接（三条路，按需选）
 
-1. **本地 HTTP 服务**（最稳）：写一个几十行的 C++/Rust 服务进程，`dlopen`/链接 `pdfword.dll`，
+1. **本地 HTTP 服务**（最稳）：写一个几十行的 C++/Rust 服务进程，`dlopen`/链接 `JianPdf.dll`，
    暴露 `POST /convert`、`GET /pdf/{id}/pages/{n}.png`、`POST /merge`。前端只吃 HTTP。
    需要补的是：任务持久化、文件生命周期回收、鉴权、并发上限。
 2. **WebView 桥**：Qt WebEngine / 系统 WebView 里，用 `QWebChannel` 或 URL scheme handler
    把 `converter` 的调用桥接给 JS。适合"还是本地桌面应用，只是界面改成 HTML"。
-3. **FFI 直连**：Go(cgo)/C#(PInvoke)/Python(ctypes) 直接调 `pdfword.dll`。
+3. **FFI 直连**：Go(cgo)/C (PInvoke)/Python(ctypes) 直接调 `JianPdf.dll`。
 
-三条路都只需要 `capi/pdfword_c.h`，不需要知道 core 里长什么样。
+三条路都只需要 `capi/jianpdf_c.h`，不需要知道 core 里长什么样。
 
-## OCR 的两层抽象（引擎 + backend 方法）
+   OCR 的两层抽象（引擎 + backend 方法）
 
 ```
 IOcrEngine（ocr.hpp）      <- 只认 RGBA 位图，吐 OcrPageResult（pt 坐标 / y 向下 / UTF-8）
@@ -191,7 +191,7 @@ IPdfBackend::ocr()        <- 渲染 → 识别 → 写回文字层 / 导出 txt�
 - **Tesseract 回退的落点**：`makeOcrEngine()` 里"Windows 可用就用 Windows，否则找 Tesseract，
   都没有才返回空"。上层看到的是同一个 `Status`，UI 的引擎能力标签会直接显示当前命中的引擎。
 
-## 编辑与批注的三条约定
+   编辑与批注的三条约定
 
 ```
 edit.hpp（纯数据类型）       <- AnnotSpec / LinkSpec / FormField / FieldSpec / TextHit / ReplaceOptions
@@ -225,7 +225,7 @@ PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换�
   字号先按框高 0.82 起，再按"实际字宽 / 框宽"折减，最低 4pt。
   代价写在 README 里：**底层旧文字仍在**，需要彻底抹除要等 redact 修好。
 
-## 预览里就地编辑的三条约定
+   预览里就地编辑的三条约定
 
 1. **按矩形，不按文字**。`replaceTextAt` / `addTextAt` 只认页号 + 矩形，不碰全篇搜索。
    早先的 `InlineReplaceText` 调的是 `replaceText(oldText, newText)`，同一句话出现多次会把别处一起改；
@@ -244,7 +244,7 @@ PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换�
    MuPDF 的 `document` 抓着文件句柄，Windows 上不先 `viewer_->closeDocument()` 就删不掉旧件
    （冒烟里就是被两个 `open()` 出来的 `IPdfDocument` 副本卡住过）。
 
-## 启动的时候不碰 LibreOffice
+   启动的时候不碰 LibreOffice
 
 `capabilityReport()` 以前会调 `OfficeRunner::versionString()`，而那实际是跑一次
 `soffice --version`：双击程序就先起一个 LibreOffice 进程（首次运行还会弹它自己的启动向导），
@@ -259,9 +259,9 @@ PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换�
   --nofirststartwizard --nolockcheck --nodefault -env:UserInstallation=<workDir>/lo-profile`，
   和 `convert()` 用同一套——不然裸 `--version` 会去碰默认 profile，把启动向导再拉出来一遍。
 
-实测：启动 `pdftoolkit.exe` 后 4 秒内 `soffice` / `soffice.bin` 进程数为 0。
+实测：启动 `JianPdf.exe` 后 4 秒内 `soffice` / `soffice.bin` 进程数为 0。
 
-## 就地编辑：为什么"改几次不崩"和"不跳回首页"要单独讲
+   就地编辑：为什么"改几次不崩"和"不跳回首页"要单独讲
 
 这三件事都是"重载预览"带出来的，改完字要重新打开文档才能看到效果，而重载会整批重建页 label：
 
@@ -289,7 +289,7 @@ press 用 `LeftButton/LeftButton`、move 用 `NoButton/LeftButton`、release 用
 对应冒烟三段压测：连改 12 次（改字/加字/删字交替）、拖框 + 写回 12 轮、完整交互 6 轮，
 每段都断言"页码没变 / 滚动位置没变 / 产物里能搜到新字"。
 
-## 书签 / 目录的三条约定
+   书签 / 目录的三条约定
 
 ```
 edit.hpp                  <- OutlineItem{ title, page(1 基), level(0 起) }，正文只有这一种形状
@@ -303,7 +303,7 @@ IPdfBackend              <- outline(in, password) / setOutline(in, out, items, p
   "没有跳转目标"（纯分组标题），读回来解析不到目标的也记 0。
 - **页码不能靠 `uri` 判空**（踩过的坑）：`fz_load_outline` 内部走 `load_outline_sub`，
   它对每个节点执行 `onode->page = fz_resolve_link(ctx, doc, onode->uri, ...)`，
-  **`uri` 一定被填成 `#page=N`**，所以按 `cur->uri == nullptr` 判"没有目标"会把整棵树的
+  **`uri` 一定被填成 ` page=N`**，所以按 `cur->uri == nullptr` 判"没有目标"会把整棵树的
   页码全读成 0。现在的做法是统一 `fz_page_number_from_location(ctx, &doc->super, cur->page)`，
   返回 `>= 0` 才 +1 存成 1 基，`-1`（外链、坏目标）直接记 0。
 - **写回只能走 outline iterator**：MuPDF 1.26.10 没有 `pdf_document_update_toc`。
@@ -311,10 +311,10 @@ IPdfBackend              <- outline(in, password) / setOutline(in, out, items, p
   删光旧树（删完迭代器自动停在可插入位置），再逐项 `insert`。层级移动有两个必须遵守的细节：
   `insert` 之后迭代器处于追加模式（`MOD_AFTER`），**想往下钻必须先 `prev()` 复位再 `down()`**；
   回上一层用 `up()` 再 `next()`。`level` 跳级一律夹成"上一项 + 1"、首项强制 0，
-  免得写出一个中间断层的目录。每项的 `uri` 填 `#page=N`，交给 `pdf_new_dest_from_link`
+  免得写出一个中间断层的目录。每项的 `uri` 填 ` page=N`，交给 `pdf_new_dest_from_link`
   生成真实 `/Dest`，最后 `pdf_save_document`。
 - **代价**：外链书签（`http://…`、`mailto:`）写回后会退化成"没有跳转目标的分组标题"，
-  因为统一按 `#page=N` 重建。要保留外链得把 `OutlineItem` 扩成带 uri 的结构，
+  因为统一按 ` page=N` 重建。要保留外链得把 `OutlineItem` 扩成带 uri 的结构，
   目前只有"页内跳转"这一种目标。
 
 三层复用同一份拍平数据，交换格式各按各的：CLI 用 `level<TAB>page<TAB>title` 的文本
@@ -323,12 +323,12 @@ IPdfBackend              <- outline(in, password) / setOutline(in, out, items, p
 UI 直接把树 ↔ 顺序表互转（`collectBookmarks()` 递归拍平、`rebuildBookmarkTree()` 用
 `chain[k]` 记住每层"最近节点"再挂子项）。
 
-## 数字签名：为什么不用 MuPDF 现成的 `pdf_sign_signature`
+   数字签名：为什么不用 MuPDF 现成的 `pdf_sign_signature`
 
 ```
 signature.hpp        <- SignRequest / SignatureInfo / CertificateInfo，四个自由函数
 pdf_backend_mupdf.cpp<- 建域 → 建 /V → 落盘 → 按字节偏移回填 /ByteRange + /Contents → CMS 签名
-OpenSSL              <- d2i_PKCS12 读证书、CMS_sign 出 detached PKCS#7、CMS_verify 验摘要
+OpenSSL              <- d2i_PKCS12 读证书、CMS_sign 出 detached PKCS 7、CMS_verify 验摘要
 ```
 
 MuPDF 1.26.10 的 `form.h` 导出了整套签名 API（`pdf_sign_signature` / `pdf_signature_set_value`
@@ -370,7 +370,7 @@ MuPDF 1.26.10 的 `form.h` 导出了整套签名 API（`pdf_sign_signature` / `p
   `/ByteRange` 最后一段的"起点 + 长度 ≥ 文件长度"判断，不能把四段长度相加（那段空隙是
   `/Contents`，本来就不在摘要里）。
 
-## 编辑窗口为什么不用 exec()
+   编辑窗口为什么不用 exec()
 
 5 个编辑窗口（批注 / 超链接 / 查找替换 / 替换图片 / 表单）都是 `show()` 打开的**非模态**窗口，
 `MainWindow` 用一个 `QPointer<QDialog> editDialog_` 管"同一时间只有一个"。
@@ -381,7 +381,7 @@ MuPDF 1.26.10 的 `form.h` 导出了整套签名 API（`pdf_sign_signature` / `p
 点「在预览里框选」时窗口仍然 `hide()`（否则它自己会盖住预览），拖完框 `finishPickMode()` 再
 `show()+raise()` 回来，30 秒不拖由单发 `QTimer` 兜底返回。
 
-## 下一步（按优先级）
+   下一步（按优先级）
 
 1. 接 Tesseract（`vcpkg install tesseract:x64-windows` + `chi_sim.traineddata`），
    实现 `TesseractOcrEngine` 并接进 `makeOcrEngine()` 的回退链。

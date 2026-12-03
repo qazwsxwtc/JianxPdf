@@ -1,5 +1,5 @@
 # core：纯 C++17，不依赖 Qt，不依赖任何第三方库（MuPDF 可选）
-add_library(pdfword_core STATIC
+add_library(jianpdf_core STATIC
     src/result.cpp
     src/path_util.cpp
     src/i18n.cpp
@@ -17,13 +17,13 @@ add_library(pdfword_core STATIC
     src/job.cpp
 )
 
-target_include_directories(pdfword_core
+target_include_directories(jianpdf_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-if(PDFWORD_WITH_MUPDF)
-    target_sources(pdfword_core PRIVATE src/pdf_backend_mupdf.cpp)
+if(JIANPDF_WITH_MUPDF)
+    target_sources(jianpdf_core PRIVATE src/pdf_backend_mupdf.cpp)
     list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
     # 优先用 vcpkg 导出的目标：它会把 freetype / harfbuzz / jbig2dec / openjpeg /
     # libjpeg-turbo / zlib / gumbo 这些传递依赖一起带上，静态库才不会缺符号。
@@ -36,20 +36,20 @@ if(PDFWORD_WITH_MUPDF)
         set(PW_MUPDF_TARGET MuPDF::mupdf)
         message(STATUS "MuPDF: 使用 FindMuPDF 找到的 ${MUPDF_LIBRARY}")
     endif()
-    target_compile_definitions(pdfword_core PRIVATE PDFWORD_HAVE_MUPDF=1)
-    target_link_libraries(pdfword_core PUBLIC ${PW_MUPDF_TARGET})
+    target_compile_definitions(jianpdf_core PRIVATE JIANPDF_HAVE_MUPDF=1)
+    target_link_libraries(jianpdf_core PUBLIC ${PW_MUPDF_TARGET})
 endif()
 
 # 数字签名：只需要 OpenSSL 的 libcrypto（读 .pfx、生成 PKCS#7、校验摘要），不链 libssl。
 # 没找到时签名入口统一返回 BackendMissing，其它功能不受影响。
-option(PDFWORD_WITH_OPENSSL "链接 OpenSSL 实现 PDF 数字签名" ON)
-if(PDFWORD_WITH_OPENSSL)
+option(JIANPDF_WITH_OPENSSL "链接 OpenSSL 实现 PDF 数字签名" ON)
+if(JIANPDF_WITH_OPENSSL)
     find_package(OpenSSL QUIET COMPONENTS Crypto)
 endif()
 if(OpenSSL_FOUND AND TARGET OpenSSL::Crypto)
-    target_compile_definitions(pdfword_core PRIVATE PDFWORD_HAVE_OPENSSL=1)
-    # PUBLIC：ui / cli / capi 都链 pdfword_core，libcrypto 要跟着一起带上
-    target_link_libraries(pdfword_core PUBLIC OpenSSL::Crypto)
+    target_compile_definitions(jianpdf_core PRIVATE JIANPDF_HAVE_OPENSSL=1)
+    # PUBLIC：ui / cli / capi 都链 jianpdf_core，libcrypto 要跟着一起带上
+    target_link_libraries(jianpdf_core PUBLIC OpenSSL::Crypto)
     message(STATUS "签名: 使用 OpenSSL ${OPENSSL_VERSION}")
 else()
     message(STATUS "签名: 没找到 OpenSSL，数字签名功能关闭")
@@ -57,11 +57,11 @@ endif()
 
 if(WIN32)
     # 注册表探测 LibreOffice 需要 advapi32
-    target_link_libraries(pdfword_core PRIVATE advapi32)
+    target_link_libraries(jianpdf_core PRIVATE advapi32)
     # OCR：Windows 10/11 自带的 Windows.Media.Ocr（离线、无模型文件、带词级矩形）。
     # 头文件在 Windows SDK 的 cppwinrt 目录里，默认不在 include 路径上，得单独加；
     # 运行期还需要 WindowsApp.lib 提供 WinRT 激活桩。
-    target_sources(pdfword_core PRIVATE src/ocr_windows.cpp)
+    target_sources(jianpdf_core PRIVATE src/ocr_windows.cpp)
     # Windows SDK 未必装在系统盘默认位置（本机就在 D:\Windows Kits），所以按候选根目录挨个试，
     # 取最新一个带 cppwinrt\winrt\base.h 的版本目录。
     # 注：CMake 不能写 $ENV{ProgramFiles(x86)}（括号在变量名里非法），这里用 SystemDrive 拼。
@@ -89,9 +89,9 @@ if(WIN32)
         endif()
     endforeach()
     if(EXISTS "${_pw_cppwinrt}/winrt/base.h")
-        target_include_directories(pdfword_core PRIVATE "${_pw_cppwinrt}")
-        target_compile_definitions(pdfword_core PRIVATE PDFWORD_HAVE_WINRT_OCR=1)
-        target_link_libraries(pdfword_core PRIVATE WindowsApp)
+        target_include_directories(jianpdf_core PRIVATE "${_pw_cppwinrt}")
+        target_compile_definitions(jianpdf_core PRIVATE JIANPDF_HAVE_WINRT_OCR=1)
+        target_link_libraries(jianpdf_core PRIVATE WindowsApp)
         message(STATUS "OCR: 使用 Windows 内置 OCR（cppwinrt=${_pw_cppwinrt}）")
     else()
         message(WARNING "OCR: 没找到 Windows SDK 的 cppwinrt 目录，跳过 Windows OCR")
@@ -101,12 +101,13 @@ endif()
 # ---------------------------------------------------------------------------
 # C ABI：web 壳（HTTP 服务 / WebView / Go、C#、Python FFI）只需要这一个 DLL
 # ---------------------------------------------------------------------------
-if(PDFWORD_BUILD_CAPI)
-    add_library(pdfword_c SHARED capi/pdfword_c.cpp)
-    set_target_properties(pdfword_c PROPERTIES OUTPUT_NAME "pdfword")
-    target_include_directories(pdfword_c PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/capi)
-    target_link_libraries(pdfword_c PRIVATE pdfword_core)
+if(JIANPDF_BUILD_CAPI)
+    add_library(jianpdf_c SHARED capi/jianpdf_c.cpp)
+    # 产物文件名 = 产品名：JianPdf.dll（web 壳只认这一个 DLL）
+    set_target_properties(jianpdf_c PROPERTIES OUTPUT_NAME "JianPdf")
+    target_include_directories(jianpdf_c PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/capi)
+    target_link_libraries(jianpdf_c PRIVATE jianpdf_core)
     if(NOT WIN32)
-        set_target_properties(pdfword_c PROPERTIES CXX_VISIBILITY_PRESET hidden)
+        set_target_properties(jianpdf_c PROPERTIES CXX_VISIBILITY_PRESET hidden)
     endif()
 endif()

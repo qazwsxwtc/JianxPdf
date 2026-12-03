@@ -10,8 +10,8 @@
       "binaryDir": "${sourceDir}/build/msvc-x64",
       "cacheVariables": {
         "CMAKE_PREFIX_PATH": "D:/Qt/6.12.0/msvc2022_64",
-        "PDFWORD_WITH_MUPDF": "OFF",
-        "PDFWORD_PRERELEASE": "ON"
+        "JIANPDF_WITH_MUPDF": "OFF",
+        "JIANPDF_PRERELEASE": "ON"
       }
     },
     {
@@ -20,7 +20,7 @@
       "inherits": "msvc-x64",
       "binaryDir": "${sourceDir}/build/mupdf",
       "cacheVariables": {
-        "PDFWORD_WITH_MUPDF": "ON"
+        "JIANPDF_WITH_MUPDF": "ON"
       }
     }
   ],

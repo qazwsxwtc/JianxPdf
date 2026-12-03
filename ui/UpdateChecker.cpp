@@ -19,13 +19,13 @@ constexpr int kTimeoutMs = 15000;
 // 连通性探测（不是 ICMP ping，是能真正代表"下载页能不能开"的 HTTPS 探测）
 // 目标用 github.com 首页：releases 页面本身很重，慢网下 HEAD 都可能超时，
 // 而首页能通就说明域名解析 / 网络 / TLS 都正常，后面 api 和下载地址才可用。
-// PDFWORD_UPDATE_PROBE_URL 只给排障/镜像用：不设就用官方地址。
+// JIANPDF_UPDATE_PROBE_URL 只给排障/镜像用：不设就用官方地址。
 constexpr const char* kProbeUrl = "https://github.com/";
 constexpr int kProbeTimeoutMs = 6000;
 constexpr int kProbeAttempts = 3;
 
 QUrl probeTarget() {
-    const QString override = qEnvironmentVariable("PDFWORD_UPDATE_PROBE_URL").trimmed();
+    const QString override = qEnvironmentVariable("JIANPDF_UPDATE_PROBE_URL").trimmed();
     return QUrl(override.isEmpty() ? QString::fromLatin1(kProbeUrl) : override);
 }
 // 列表里既有 prerelease 也有正式版，按版本号自己挑；不依赖 /releases/latest（它只认正式版）
@@ -140,15 +140,15 @@ UpdateChecker::UpdateChecker(QObject* parent)
     : QObject(parent), net_(new QNetworkAccessManager(this)) {}
 
 QString UpdateChecker::currentVersion() {
-#ifdef PDFWORD_APP_VERSION
-    return QStringLiteral(PDFWORD_APP_VERSION);
+#ifdef JIANPDF_APP_VERSION
+    return QStringLiteral(JIANPDF_APP_VERSION);
 #else
     return QStringLiteral("0.0.12");
 #endif
 }
 
 bool UpdateChecker::currentIsPrerelease() {
-#ifdef PDFWORD_APP_PRERELEASE
+#ifdef JIANPDF_APP_PRERELEASE
     return true;
 #else
     return false;
@@ -173,7 +173,7 @@ bool UpdateChecker::isUpgrade(const Release& release, const QString& currentVers
     if (!candidate.ok) return false;
 
     // 稳定版构建只收正式版：预发布版再新也不推。现在整批都是 prerelease，
-    // 所以在发正式版之前，稳定通道（PDFWORD_PRERELEASE=OFF）不会提示任何东西。
+    // 所以在发正式版之前，稳定通道（JIANPDF_PRERELEASE=OFF）不会提示任何东西。
     if (release.prerelease && !currentIsPrerelease()) return false;
 
     const int c = compareVersions(candidate, parseVersion(currentVersionText));
@@ -195,7 +195,7 @@ void UpdateChecker::probeReachable(bool interactive, const QString& currentVersi
                                    int attempt) {
     QNetworkRequest request(probeTarget());
     request.setRawHeader("User-Agent",
-                         QStringLiteral("Pdf-Toolkit/%1").arg(currentVersionText).toLatin1());
+                         QStringLiteral("JianPdf/%1").arg(currentVersionText).toLatin1());
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(kProbeTimeoutMs);
@@ -226,7 +226,7 @@ void UpdateChecker::requestReleases(bool interactive, const QString& currentVers
     QNetworkRequest request(QUrl(QString::fromLatin1(latestOnly ? kLatestApi : kListApi)));
     // GitHub API 强制要求 User-Agent，缺了直接 403
     request.setRawHeader("User-Agent",
-                         QStringLiteral("Pdf-Toolkit/%1").arg(currentVersionText).toLatin1());
+                         QStringLiteral("JianPdf/%1").arg(currentVersionText).toLatin1());
     request.setRawHeader("Accept", "application/vnd.github+json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);

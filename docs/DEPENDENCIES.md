@@ -1,4 +1,4 @@
-# 外部依赖接入（产品名 Pdf-Toolkit，工程标识沿用 pdfword）
+  外部依赖接入（产品名 简牍Pdf，工程标识沿用 jianpdf）
 
 骨架里两个外部依赖都是**运行时/构建时可选**的：
 
@@ -9,16 +9,16 @@
 
 ---
 
-## 一、LibreOffice（便携/免安装）
+   一、LibreOffice（便携/免安装）
 
-### 步骤 1：拿到一个不需要安装的 LibreOffice
+    步骤 1：拿到一个不需要安装的 LibreOffice
 
 任选一种：
 
 **A. MSI 管理式安装（推荐，最稳）**
 
 ```powershell
-# /a 是 administrative install，只解包到目录，不写系统注册表、不建快捷方式
+  /a 是 administrative install，只解包到目录，不写系统注册表、不建快捷方式
 msiexec /a "D:\download\LibreOffice_25.2_Win_x86-64.msi" /qb TARGETDIR=D:\Portable\LibreOffice
 ```
 
@@ -33,9 +33,9 @@ msiexec /a "D:\download\LibreOffice_25.2_Win_x86-64.msi" /qb TARGETDIR=D:\Portab
 > 官方下载页：`https://www.libreoffice.org/download/download-libreoffice/`
 > 只装 Writer + 转换过滤器即可，但官方 MSI 是整包，直接整包解出来最省事。
 
-### 步骤 2：写进 pdfword.ini
+    步骤 2：写进 JianPdf.ini
 
-把 `build\msvc-x64\bin\pdfword.ini.example` 复制成 `pdfword.ini`，放在 exe 同目录：
+把 `build\msvc-x64\bin\JianPdf.ini.example` 复制成 `JianPdf.ini`，放在 exe 同目录：
 
 ```ini
 ; 写 exe 绝对路径
@@ -50,20 +50,20 @@ libre_office = D:/Portable/LibreOffice/program/soffice.exe
 查找优先级（`core/src/config.cpp`）：显式传入 → 环境变量 → exe 同目录 ini → 注册表
 `HKLM\SOFTWARE\LibreOffice\UNO\InstallPath` → Program Files 常见目录 → PATH。
 
-### 步骤 3：验证
+    步骤 3：验证
 
 ```powershell
-.\build\msvc-x64\bin\pdfword_cli.exe doctor
-# 期望看到: LibreOffice: D:\Portable\LibreOffice\program\soffice.exe
-#           LibreOffice 版本: LibreOffice 25.2.x.x ...
+.\build\msvc-x64\bin\JianPdf-cli.exe doctor
+  期望看到: LibreOffice: D:\Portable\LibreOffice\program\soffice.exe
+            LibreOffice 版本: LibreOffice 25.2.x.x ...
 
-.\build\msvc-x64\bin\pdfword_cli.exe convert .\sample.docx .\sample.pdf --to pdf
-# 期望: 产物: ...\sample.pdf
+.\build\msvc-x64\bin\JianPdf-cli.exe convert .\sample.docx .\sample.pdf --to pdf
+  期望: 产物: ...\sample.pdf
 ```
 
 如果报"LibreOffice 转换超时"，先把 ini 里 `timeout_ms` 调大（首次启动要建隔离 profile，会慢）。
 
-### 关于 LibreOffice SDK（UNO）
+    关于 LibreOffice SDK（UNO）
 
 `D:\LibreOffice_26.8_SDK\sdk` 里有 `include`（com/cppu/cppuhelper/LibreOfficeKit/osl/rtl/sal/typelib/uno）、
 `lib`（icppu / icppuhelper / isal / isalhelper 等 import lib）、`bin`（cppumaker/climaker 等工具）。
@@ -76,9 +76,9 @@ SDK 本身不含 office 运行时，必须配一份同版本的 office 才有意
 
 ---
 
-## 二、MuPDF
+   二、MuPDF
 
-### 本机现状（vcpkg 装的 1.26.10，已验证）
+    本机现状（vcpkg 装的 1.26.10，已验证）
 
 ```
 D:\vcpkg\installed\x64-windows\include\mupdf\          82 个头文件（fitz.h / pdf.h / fitz\*.h）
@@ -90,14 +90,14 @@ D:\vcpkg\installed\x64-windows\share\unofficial-libmupdf\   CMake 配置（含�
 `freetype / harfbuzz / jbig2dec / openjpeg / libjpeg-turbo / zlib / gumbo` 的链接关系，
 静态库才不会缺符号；找不到才退回 `cmake/FindMuPDF.cmake`（那条路只适合自己编的单体 `mupdf.lib`）。
 
-### 装法一：vcpkg（GitHub 直连不通时套镜像）
+    装法一：vcpkg（GitHub 直连不通时套镜像）
 
 vcpkg 的每个 port 都在 portfile 里写死了 GitHub 地址，官方**没有**国内资产镜像，
 所以清华/中科大/阿里云的 PyPI 镜像对 vcpkg 无效。能用的是 vcpkg 自己的资产源机制：
 
 ```
 X_VCPKG_ASSET_SOURCES = "x-script,<命令>"
-# 命令里可用占位符：{url} {sha512} {dst}
+  命令里可用占位符：{url} {sha512} {dst}
 ```
 
 工程里已封装成 `scripts/vcpkg-mirror.ps1`：用 curl 先把 URL 套上 `https://ghproxy.net/`，
@@ -116,18 +116,18 @@ pwsh -File scripts\vcpkg-mirror.ps1 -Packages libmupdf:x64-windows
 cmake -S . -B build/mupdf -G "Visual Studio 17 2022" -A x64 `
       -DCMAKE_PREFIX_PATH=D:/Qt/6.12.0/msvc2022_64 `
       -DCMAKE_TOOLCHAIN_FILE=D:/vcpkg/scripts/buildsystems/vcpkg.cmake `
-      -DPDFWORD_WITH_MUPDF=ON
+      -DJIANPDF_WITH_MUPDF=ON
 cmake --build build/mupdf --config Release --parallel
 ```
 
 `x64-windows` 是动态库三元组：harfbuzz.dll / freetype.dll / jpeg62.dll / openjp2.dll / z.dll / bz2.dll
 等会在构建时由 vcpkg applocal 自动拷到 `bin`，不用手工复制。
 
-### 装法二：官方源码自己编
+    装法二：官方源码自己编
 
 ```powershell
 git clone https://github.com/ArtifexSoftware/mupdf.git
-# 打开 platform/win32/mupdf.sln，Release x64 编译
+  打开 platform/win32/mupdf.sln，Release x64 编译
 ```
 
 编译产物里拿到 `mupdf.lib` 和 `include/mupdf/*.h`，按下面这种布局摆好：
@@ -143,29 +143,29 @@ D:\sdk\mupdf\
 ```powershell
 cmake -S . -B build/mupdf -G "Visual Studio 17 2022" -A x64 `
       -DCMAKE_PREFIX_PATH=D:/Qt/6.12.0/msvc2022_64 `
-      -DPDFWORD_WITH_MUPDF=ON `
-      -DPDFWORD_MUPDF_ROOT=D:/sdk/mupdf
+      -DJIANPDF_WITH_MUPDF=ON `
+      -DJIANPDF_MUPDF_ROOT=D:/sdk/mupdf
 ```
 
 > 官网页面上那个 `mupdf-*-windows.zip` 是**成品二进制**（mutool.exe 等），不含头文件和 lib，
 > 不能直接用来编译，别下错。
 
-### 许可（先说清楚，再决定要不要装）
+    许可（先说清楚，再决定要不要装）
 
 MuPDF 是 **AGPL-3.0 / Artifex 商业许可**双授权。本工程是 `unofficial-libmupdf` 的**静态库**
-（`libmupdf.lib`，约 73 MB），链接进 `pdftoolkit.exe` / `pdfword_cli.exe` / `pdfword.dll`。
+（`libmupdf.lib`，约 73 MB），链接进 `JianPdf.exe` / `JianPdf-cli.exe` / `JianPdf.dll`。
 这意味着：
 
 - 对外分发这些产物 → 整个软件要按 AGPL-3.0 给出完整源码（本工程源码 + 你对 MuPDF 的改动）；
 - 做成 web 壳对外提供服务 → 触发 AGPL §13，必须给使用者提供源码获取方式；
 - 闭源 / 商用分发 → 先向 Artifex 买商业许可（`sales@artifex.com`、<https://artifex.com/licensing/>）；
-- 只想 MIT 分发 → 用 `-DPDFWORD_WITH_MUPDF=OFF`（stub 后端，PDF 功能报 `BackendMissing`）。
+- 只想 MIT 分发 → 用 `-DJIANPDF_WITH_MUPDF=OFF`（stub 后端，PDF 功能报 `BackendMissing`）。
 
 完整的条款转述与四个常见误区见 README 的
-[「许可与 MuPDF 约束」](../README.md#许可与-mupdf-约束发布前必读)。
+[「许可与 MuPDF 约束」](../README.md 许可与-mupdf-约束发布前必读)。
 装之前先确认你落在哪一条上，别等打包完再回头改。
 
-### 版本对齐：1.26.10 实际踩到的坑
+    版本对齐：1.26.10 实际踩到的坑
 
 `core/src/pdf_backend_mupdf.cpp` 已经按 **MuPDF 1.26.10** 编译通过，当时报错只有两处，
 都是 1.24+ 改签名导致的：
@@ -190,23 +190,23 @@ MuPDF 是 **AGPL-3.0 / Artifex 商业许可**双授权。本工程是 `unofficia
 
 > 水印现在也是 graft 路径，带透明蒙版的 PDF 加水印不再失真（原页渲染像素级不变，仅水印区域有差异）。
 
-### 验证（本机实测结果）
+    验证（本机实测结果）
 
 ```powershell
-.\build\mupdf\bin\pdfword_cli.exe doctor
-# PDF 后端: mupdf（可用）
-# LibreOffice: D:\LibreOffice\program\soffice.exe
-# LibreOffice 版本: LibreOffice 26.8.3.1 ...
+.\build\mupdf\bin\JianPdf-cli.exe doctor
+  PDF 后端: mupdf（可用）
+  LibreOffice: D:\LibreOffice\program\soffice.exe
+  LibreOffice 版本: LibreOffice 26.8.3.1 ...
 
-.\build\mupdf\bin\pdfword_cli.exe info  D:\media\lecture_1.pdf        # 63 页, 842 x 595.22 pt
-.\build\mupdf\bin\pdfword_cli.exe text  D:\media\lecture_1.pdf 1      # 中文正常：数字图像处理 / 第一讲 / 绪论
-.\build\mupdf\bin\pdfword_cli.exe render D:\media\lecture_1.pdf 1 --zoom 1.5 --out page1.bmp   # 1263x893
-.\build\mupdf\bin\pdfword_cli.exe merge out.pdf a.pdf b.pdf           # 20+20 -> 40 页
-.\build\mupdf\bin\pdfword_cli.exe split big.pdf outdir 20             # 63 页 -> 4 个文件
-.\build\mupdf\bin\pdfword_cli.exe watermark in.pdf out.pdf "内部资料" 0.3   # 文字层可提取到「内部资料」
-.\build\mupdf\bin\pdfword_cli.exe info   enc.pdf                        # 报「文档已加密，需要密码」
-.\build\mupdf\bin\pdfword_cli.exe info   enc.pdf --password 888888      # 3 页
-.\build\mupdf\bin\pdfword_cli.exe convert enc.pdf enc.docx --to docx --password 888888
+.\build\mupdf\bin\JianPdf-cli.exe info  D:\media\lecture_1.pdf          63 页, 842 x 595.22 pt
+.\build\mupdf\bin\JianPdf-cli.exe text  D:\media\lecture_1.pdf 1        中文正常：数字图像处理 / 第一讲 / 绪论
+.\build\mupdf\bin\JianPdf-cli.exe render D:\media\lecture_1.pdf 1 --zoom 1.5 --out page1.bmp     1263x893
+.\build\mupdf\bin\JianPdf-cli.exe merge out.pdf a.pdf b.pdf             20+20 -> 40 页
+.\build\mupdf\bin\JianPdf-cli.exe split big.pdf outdir 20               63 页 -> 4 个文件
+.\build\mupdf\bin\JianPdf-cli.exe watermark in.pdf out.pdf "内部资料" 0.3     文字层可提取到「内部资料」
+.\build\mupdf\bin\JianPdf-cli.exe info   enc.pdf                          报「文档已加密，需要密码」
+.\build\mupdf\bin\JianPdf-cli.exe info   enc.pdf --password 888888        3 页
+.\build\mupdf\bin\JianPdf-cli.exe convert enc.pdf enc.docx --to docx --password 888888
 ```
 
 页面装配 / 文档级操作实测（`C:\Users\Lenovo\Desktop\tst\iw8ben.pdf` 9 页、`fw8ben.pdf` 1 页）：
@@ -222,7 +222,7 @@ MuPDF 是 **AGPL-3.0 / Artifex 商业许可**双授权。本工程是 `unofficia
 | `img2pdf album.pdf a.png b.jpg --a4` | 每页内嵌图为 918×1188 原始像素、未重采样 |
 | `encrypt` / `decrypt` / `compress` | 加密件 `is_encrypted=True`、无密码报“需要密码”、解密回 9 页；压缩 274 KB → 220 KB 且首像素一致 |
 
-同一批操作也通过 C ABI 用 Python `ctypes` 直接调 `pdfword.dll` 验证过一遍
+同一批操作也通过 C ABI 用 Python `ctypes` 直接调 `JianPdf.dll` 验证过一遍
 （`pw_pdf_rotate_pages` / `pw_pdf_delete_pages` / `pw_pdf_crop_pages` / `pw_pdf_insert_blank` /
 `pw_pdf_insert_pages` / `pw_images_to_pdf` / `pw_pdf_metadata` / `pw_pdf_encrypt` /
 `pw_pdf_decrypt` / `pw_pdf_compress` 全部返回 0），web 壳可以照这组签名接。
@@ -244,7 +244,7 @@ MuPDF 是 **AGPL-3.0 / Artifex 商业许可**双授权。本工程是 `unofficia
 
 ---
 
-## 三、OpenSSL（数字签名，可选）
+   三、OpenSSL（数字签名，可选）
 
 只有「数字签名」用到，其余 PDF 功能不依赖它；没装就自动退化，不影响构建。
 
@@ -253,7 +253,7 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 ```
 
 `core/CMakeLists.txt` 里是 `find_package(OpenSSL QUIET COMPONENTS Crypto)`，命中就定义
-`PDFWORD_HAVE_OPENSSL=1` 并 `target_link_libraries(pdfword_core PUBLIC OpenSSL::Crypto)`；
+`JIANPDF_HAVE_OPENSSL=1` 并 `target_link_libraries(jianpdf_core PUBLIC OpenSSL::Crypto)`；
 `tests/CMakeLists.txt` 因为跨目录看不见这个导入目标，自己再 `find_package` 一次。
 配置阶段会打印：
 
@@ -267,11 +267,11 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 验证（自签证书也能跑通全链路）：
 
 ```powershell
-# 用测试程序现场生成 RSA-2048 自签证书 + test.pfx（密码 test123），再签 6 组用例
-.\build\mupdf\bin\pdfword_sign_test.exe
+  用测试程序现场生成 RSA-2048 自签证书 + test.pfx（密码 test123），再签 6 组用例
+.\build\mupdf\bin\jianpdf_sign_test.exe
 
-.\build\mupdf\bin\pdfword_cli.exe sign .\in.pdf .\signed.pdf --pfx .\test.pfx --pfx-password test123 --name "张三"
-.\build\mupdf\bin\pdfword_cli.exe verify .\signed.pdf
+.\build\mupdf\bin\JianPdf-cli.exe sign .\in.pdf .\signed.pdf --pfx .\test.pfx --pfx-password test123 --name "张三"
+.\build\mupdf\bin\JianPdf-cli.exe verify .\signed.pdf
 ```
 
 期望：`sign` 打印签名人/证书/有效期，`verify` 打印“摘要: 通过（文件未被改动）”、
@@ -280,10 +280,10 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 
 ---
 
-## 四、两件都装好之后
+   四、两件都装好之后
 
 ```powershell
-.\build\mupdf\bin\pdfword_cli.exe doctor
+.\build\mupdf\bin\JianPdf-cli.exe doctor
 ```
 
 本机当前输出（三项都绿）：

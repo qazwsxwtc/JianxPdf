@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <RCC version="1.0">
     <qresource prefix="/icons">
-        <file alias="pdftoolkit.png">pdftoolkit.png</file>
-        <file alias="pdftoolkit.ico">pdftoolkit.ico</file>
+        <file alias="JianPdf.png">JianPdf.png</file>
+        <file alias="JianPdf.ico">JianPdf.ico</file>
     </qresource>
 </RCC>

@@ -1,4 +1,4 @@
-#include "pdfword/i18n.hpp"
+#include "jianpdf/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -42,7 +42,7 @@ std::string envOr(const char* name) {
     return (v != nullptr && *v != '\0') ? std::string(v) : std::string();
 }
 
-// 与 Config 一致的 ini 位置：PW_CONFIG > exe 同目录 pdfword.ini
+// 与 Config 一致的 ini 位置：PW_CONFIG > exe 同目录 JianPdf.ini
 std::string iniPath() {
     std::string env = envOr("PW_CONFIG");
     if (!env.empty()) return env;
@@ -51,7 +51,7 @@ std::string iniPath() {
     if (::GetModuleFileNameW(nullptr, exe, MAX_PATH * 4) > 0) {
         std::string path = wideToUtf8(exe);
         const std::size_t slash = path.find_last_of("\\/");
-        if (slash != std::string::npos) return path.substr(0, slash + 1) + "pdfword.ini";
+        if (slash != std::string::npos) return path.substr(0, slash + 1) + "JianPdf.ini";
     }
 #endif
     return std::string();

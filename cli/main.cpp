@@ -1,4 +1,4 @@
-// Pdf-Toolkit CLI —— 证明 core 与界面解耦：同一套 core，命令行也能完整跑通。
+// JianPdf CLI —— 证明 core 与界面解耦：同一套 core，命令行也能完整跑通。
 // 用法见 printUsage()。
 
 #include <algorithm>
@@ -11,19 +11,19 @@
 #include <string>
 #include <vector>
 
-#include "pdfword/converter.hpp"
-#include "pdfword/docx_writer.hpp"
-#include "pdfword/job.hpp"
-#include "pdfword/page_selection.hpp"
-#include "pdfword/path_util.hpp"
-#include "pdfword/signature.hpp"
+#include "jianpdf/converter.hpp"
+#include "jianpdf/docx_writer.hpp"
+#include "jianpdf/job.hpp"
+#include "jianpdf/page_selection.hpp"
+#include "jianpdf/path_util.hpp"
+#include "jianpdf/signature.hpp"
 
 namespace fs = std::filesystem;
 using namespace pw;
 
 namespace {
 
-// 自身可执行路径：用于定位同目录 pdfword.ini（core 不硬编码任何路径）
+// 自身可执行路径：用于定位同目录 JianPdf.ini（core 不硬编码任何路径）
 fs::path gSelf;
 
 // 加密 PDF 的密码，来自 --password
@@ -31,60 +31,60 @@ std::string gPassword;
 
 void printUsage() {
     std::cout <<
-        "Pdf-Toolkit CLI（可执行文件仍名 pdfword_cli.exe）\n"
-        "  pdfword doctor\n"
-        "  pdfword convert <src> [dst] --to pdf|docx\n"
-        "  pdfword info <file.pdf>\n"
-        "  pdfword text <file.pdf> <page(1-based)>\n"
-        "  pdfword render <file.pdf> <page> [--zoom 1.5] [--out out.bmp]\n"
-        "  pdfword merge <out.pdf> <in1.pdf> <in2.pdf> ...\n"
-        "  pdfword split <file.pdf> <out-dir> <pages-per-file>     （加密件追加 --password）\n"
-        "  pdfword extract <in.pdf> <out.pdf> <pages e.g. 1-3,5,8-10>\n"
-        "  pdfword pages <in.pdf> <out.pdf> <pages>        按给定顺序重排（可重复页）\n"
-        "  pdfword delete <in.pdf> <out.pdf> <pages>       删除这些页\n"
-        "  pdfword rotate <in.pdf> <out.pdf> <pages> <deg> 旋转 90/180/270（可负）\n"
-        "  pdfword crop <in.pdf> <out.pdf> <pages> <l> <b> <r> <t>   裁边，单位 pt\n"
-        "  pdfword insert-blank <in.pdf> <out.pdf> <after-page> [count]\n"
-        "  pdfword insert-pdf <in.pdf> <out.pdf> <after-page> <other.pdf> <pages>\n"
-        "  pdfword img2pdf <out.pdf> <img1> [img2 ...] [--a4]\n"
-        "  pdfword meta <file.pdf>\n"
-        "  pdfword setmeta <in.pdf> <out.pdf> [--title T] [--author A] [--subject S] [--keywords K]\n"
-        "  pdfword encrypt <in.pdf> <out.pdf> <user-pwd> [owner-pwd] [--allow print,copy,...]\n"
-        "  pdfword decrypt <in.pdf> <out.pdf>             （加密件需 --password）\n"
-        "  pdfword compress <in.pdf> <out.pdf>           字体子集 + 流压缩 + 垃圾回收\n"
-        "  pdfword watermark <in.pdf> <out.pdf> <text> [--opacity 0..1] [--position top-left|center|tile-diagonal|...]\n"
-        "  pdfword imgwatermark <in.pdf> <out.pdf> <image> [--scale 0.05..1] [--opacity O] [--tile]\n"
-        "  pdfword ocr <in.pdf> <out.pdf|-> <out.txt|-> [--lang zh-Hans-CN]\n"
+        "JianPdf CLI（可执行文件 JianPdf-cli.exe）\n"
+        "  JianPdf-cli doctor\n"
+        "  JianPdf-cli convert <src> [dst] --to pdf|docx\n"
+        "  JianPdf-cli info <file.pdf>\n"
+        "  JianPdf-cli text <file.pdf> <page(1-based)>\n"
+        "  JianPdf-cli render <file.pdf> <page> [--zoom 1.5] [--out out.bmp]\n"
+        "  JianPdf-cli merge <out.pdf> <in1.pdf> <in2.pdf> ...\n"
+        "  JianPdf-cli split <file.pdf> <out-dir> <pages-per-file>     （加密件追加 --password）\n"
+        "  JianPdf-cli extract <in.pdf> <out.pdf> <pages e.g. 1-3,5,8-10>\n"
+        "  JianPdf-cli pages <in.pdf> <out.pdf> <pages>        按给定顺序重排（可重复页）\n"
+        "  JianPdf-cli delete <in.pdf> <out.pdf> <pages>       删除这些页\n"
+        "  JianPdf-cli rotate <in.pdf> <out.pdf> <pages> <deg> 旋转 90/180/270（可负）\n"
+        "  JianPdf-cli crop <in.pdf> <out.pdf> <pages> <l> <b> <r> <t>   裁边，单位 pt\n"
+        "  JianPdf-cli insert-blank <in.pdf> <out.pdf> <after-page> [count]\n"
+        "  JianPdf-cli insert-pdf <in.pdf> <out.pdf> <after-page> <other.pdf> <pages>\n"
+        "  JianPdf-cli img2pdf <out.pdf> <img1> [img2 ...] [--a4]\n"
+        "  JianPdf-cli meta <file.pdf>\n"
+        "  JianPdf-cli setmeta <in.pdf> <out.pdf> [--title T] [--author A] [--subject S] [--keywords K]\n"
+        "  JianPdf-cli encrypt <in.pdf> <out.pdf> <user-pwd> [owner-pwd] [--allow print,copy,...]\n"
+        "  JianPdf-cli decrypt <in.pdf> <out.pdf>             （加密件需 --password）\n"
+        "  JianPdf-cli compress <in.pdf> <out.pdf>           字体子集 + 流压缩 + 垃圾回收\n"
+        "  JianPdf-cli watermark <in.pdf> <out.pdf> <text> [--opacity 0..1] [--position top-left|center|tile-diagonal|...]\n"
+        "  JianPdf-cli imgwatermark <in.pdf> <out.pdf> <image> [--scale 0.05..1] [--opacity O] [--tile]\n"
+        "  JianPdf-cli ocr <in.pdf> <out.pdf|-> <out.txt|-> [--lang zh-Hans-CN]\n"
         "     识别扫描件，写不可见文字层（能 Ctrl+F / 选中复制）并导出纯文本；“-”表示跳过该输出\n"
         "\n"
         "  编辑与批注类：\n"
-        "  pdfword annotate <in.pdf> <out.pdf> <kind> <page> <x0,y0,x1,y1> [--text T] [--color #RRGGBB]\n"
+        "  JianPdf-cli annotate <in.pdf> <out.pdf> <kind> <page> <x0,y0,x1,y1> [--text T] [--color #RRGGBB]\n"
         "                   [--author A] [--opacity 0..1] [--ink \"x,y;x,y|...\"]\n"
         "      kind = highlight|underline|strikeout|squiggly|note|freetext|ink（坐标 pt，页面左上原点）\n"
-        "  pdfword link <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <uri>\n"
+        "  JianPdf-cli link <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <uri>\n"
         "      uri = https://… 或页内跳转 #page=3（也认 “第3页”）\n"
-        "  pdfword form-fields <in.pdf>                    列出可填写字段\n"
-        "  pdfword form-fill <in.pdf> <out.pdf> name=value ...\n"
-        "  pdfword form-create <in.pdf> <out.pdf> <name:text|checkbox|choice:page:x0,y0,x1,y1[:opt1|opt2]> ...\n"
-        "  pdfword find <in.pdf> <needle> [--page N]\n"
-        "  pdfword replace <in.pdf> <out.pdf> <find> <replace> [--delete-only] [--size N] [--color C] [--limit N] [--case]\n"
-        "  pdfword replace-image <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <image>\n"
-  "  pdfword replace-at <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <text> [--delete-only] [--color #RRGGBB] [--font-size N]\n"
+        "  JianPdf-cli form-fields <in.pdf>                    列出可填写字段\n"
+        "  JianPdf-cli form-fill <in.pdf> <out.pdf> name=value ...\n"
+        "  JianPdf-cli form-create <in.pdf> <out.pdf> <name:text|checkbox|choice:page:x0,y0,x1,y1[:opt1|opt2]> ...\n"
+        "  JianPdf-cli find <in.pdf> <needle> [--page N]\n"
+        "  JianPdf-cli replace <in.pdf> <out.pdf> <find> <replace> [--delete-only] [--size N] [--color C] [--limit N] [--case]\n"
+        "  JianPdf-cli replace-image <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <image>\n"
+  "  JianPdf-cli replace-at <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <text> [--delete-only] [--color #RRGGBB] [--font-size N]\n"
   "                                      按框改字：只动这一块，不整篇搜同一个词\n"
-  "  pdfword add-text   <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <text> [--color #RRGGBB] [--font-size N]\n"
+  "  JianPdf-cli add-text   <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <text> [--color #RRGGBB] [--font-size N]\n"
   "                                      往框里加字（不铺白底、不碰原文）\n"
-        "  pdfword stamp-image <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <image>\n"
+        "  JianPdf-cli stamp-image <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <image>\n"
         "                   [--stretch] [--opacity 0..1] [--rotate DEG]\n"
         "      把手写签名 / 印章图片叠到选区上：不铺白底、不抹原文；默认等比装进选框居中，\n"
         "      --stretch 拉伸铺满，--rotate 顺时针角度（绕选框中心），PNG 透明通道保留\n"
-        "  pdfword outline <in.pdf> [--txt out.txt]      打印 / 导出书签目录\n"
-        "  pdfword set-outline <in.pdf> <out.pdf> <level:page:title> ... [--from out.txt]\n"
+        "  JianPdf-cli outline <in.pdf> [--txt out.txt]      打印 / 导出书签目录\n"
+        "  JianPdf-cli set-outline <in.pdf> <out.pdf> <level:page:title> ... [--from out.txt]\n"
         "      level 从 0 起（0 = 顶级），page 从 1 起（0 = 没有跳转）；不给项等于清空目录\n"
-        "  pdfword sign <in.pdf> <out.pdf> --pfx cert.pfx [--pfx-password P] [--name 显示名]\n"
+        "  JianPdf-cli sign <in.pdf> <out.pdf> --pfx cert.pfx [--pfx-password P] [--name 显示名]\n"
         "                   [--reason 原因] [--location 地点] [--contact 联系方式]\n"
         "                   [--page N] [--rect x0,y0,x1,y1] [--corner br|bl|tr|tl] [--invisible] [--certify]\n"
         "      用 PKCS#12 证书签一份 PDF，源文件不动；--certify = 认证签名（之后禁止改动）\n"
-        "  pdfword verify <in.pdf>                         校验文档里的数字签名\n"
+        "  JianPdf-cli verify <in.pdf>                         校验文档里的数字签名\n"
         "  加密 PDF 在上述命令后追加 --password <pwd>\n";
 }
 
@@ -1496,7 +1496,7 @@ int dispatch(const std::string& cmd, std::vector<std::string>& args) {
         return 0;
     }
 
-    // 图片水印：pdfword imgwatermark <in.pdf> <out.pdf> <image.png> [--scale 0.3] [--opacity 0.3] [--tile]
+    // 图片水印：JianPdf-cli imgwatermark <in.pdf> <out.pdf> <image.png> [--scale 0.3] [--opacity 0.3] [--tile]
     // （--password 由 main 统一摘到 gPassword）
     if (cmd == "imgwatermark" && args.size() >= 3) {
         float scale = 0.3f;

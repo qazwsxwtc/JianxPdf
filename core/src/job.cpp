@@ -1,9 +1,9 @@
-#include "pdfword/job.hpp"
-#include "pdfword/i18n.hpp"
+#include "jianpdf/job.hpp"
+#include "jianpdf/i18n.hpp"
 
 #include <algorithm>
 #include <utility>
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 namespace pw {
 

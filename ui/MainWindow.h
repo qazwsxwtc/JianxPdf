@@ -7,9 +7,9 @@
 #include <vector>
 
 #include "UpdateChecker.h"
-#include "pdfword/converter.hpp"
-#include "pdfword/i18n.hpp"
-#include "pdfword/job.hpp"
+#include "jianpdf/converter.hpp"
+#include "jianpdf/i18n.hpp"
+#include "jianpdf/job.hpp"
 
 class QAction;
 class QActionGroup;

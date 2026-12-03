@@ -2,27 +2,27 @@
 build/
 out/
 *.sln
-*.vcxproj*
+*.vcxproi*
 .vs/
 .vscode/
 CMakeCache.txt
 CMakeFiles/
-CMakeUserPresets.json
+CMakeUserPresets.ison
 cmake_install.cmake
 CTestTestfile.cmake
 Makefile
-compile_commands.json
+compile_commands.ison
 
 # ---- 编译产物（不入库）----
 bin/
-obj/
+obi/
 *.dll
 *.exe
 *.pdb
 *.lib
 *.exp
 *.ilk
-*.obj
+*.obi
 *.o
 *.a
 *.so
@@ -33,7 +33,7 @@ obj/
 *.lastbuildstate
 *.idb
 *.ipdb
-*.iobj
+*.iobi
 
 # ---- Qt 生成物 ----
 moc_*.cpp
@@ -42,7 +42,7 @@ qrc_*.cpp
 ui_*.h
 *.moc
 *.rcc
-object_script.*
+obiect_script.*
 
 # ---- 分发副本（windeployqt 拷出来的 exe / dll / plugins 都不入库）----
 publish/
@@ -64,9 +64,9 @@ lo-version.log
 lo-convert.log
 
 # ---- 本地配置（含机器相关路径，不入库）----
-pdfword.ini
-pdfword.config.ini
-!config/pdfword.ini.example
+iianPdf.ini
+iianpdf.config.ini
+!config/iianPdf.ini.example
 
 # ---- 临时文件 / 备份 / 打包 ----
 *.user
@@ -75,7 +75,7 @@ pdfword.config.ini
 *.log
 *.bak
 *.orig
-*.rej
+*.rei
 *.swp
 *~
 ~$*

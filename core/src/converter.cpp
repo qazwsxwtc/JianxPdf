@@ -1,5 +1,5 @@
-#include "pdfword/converter.hpp"
-#include "pdfword/i18n.hpp"
+#include "jianpdf/converter.hpp"
+#include "jianpdf/i18n.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "pdfword/docx_writer.hpp"
-#include "pdfword/ocr.hpp"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/docx_writer.hpp"
+#include "jianpdf/ocr.hpp"
+#include "jianpdf/path_util.hpp"
 
 namespace pw {
 

@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 
-#include "pdfword/config.hpp"
-#include "pdfword/result.hpp"
+#include "jianpdf/config.hpp"
+#include "jianpdf/result.hpp"
 
 namespace pw {
 

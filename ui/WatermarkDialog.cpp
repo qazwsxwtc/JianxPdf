@@ -22,7 +22,7 @@
 #include <QVBoxLayout>
 
 #include "DialogCommon.h"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 WatermarkDialog::WatermarkDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& source,
                                  QWidget* parent)

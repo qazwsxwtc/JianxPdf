@@ -30,7 +30,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-#include "pdfword/page_selection.hpp"
+#include "jianpdf/page_selection.hpp"
 
 namespace {
 
@@ -79,7 +79,7 @@ PrintDialog::PrintDialog(std::shared_ptr<pw::IPdfDocument> doc, const QString& s
 
     printer_ = new QPrinter(QPrinter::HighResolution);
     printer_->setDocName(QFileInfo(source_).completeBaseName());
-    printer_->setCreator(QStringLiteral("Pdf-Toolkit"));
+    printer_->setCreator(QStringLiteral("JianPdf"));
 
     buildUi();
     fillPrinters();

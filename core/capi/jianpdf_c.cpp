@@ -1,4 +1,4 @@
-#include "pdfword_c.h"
+#include "jianpdf_c.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -9,17 +9,17 @@
 #include <string>
 #include <vector>
 
-#include "pdfword/converter.hpp"
-#include "pdfword/job.hpp"
-#include "pdfword/ocr.hpp"
-#include "pdfword/page_selection.hpp"
+#include "jianpdf/converter.hpp"
+#include "jianpdf/job.hpp"
+#include "jianpdf/ocr.hpp"
+#include "jianpdf/page_selection.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 #endif
 
 using namespace pw;
@@ -35,7 +35,7 @@ struct pw_context {
 
 namespace {
 
-// 通过模块自身位置定位 pdfword.ini，避免 C API 调用方还得自己算路径
+// 通过模块自身位置定位 JianPdf.ini，避免 C API 调用方还得自己算路径
 fs::path modulePath() {
 #ifdef _WIN32
     wchar_t buf[MAX_PATH * 2];
@@ -49,7 +49,7 @@ fs::path modulePath() {
         return fsPath(s);
     }
 #endif
-    return fs::current_path() / "pdfword";
+    return fs::current_path() / "jianpdf";
 }
 
 int fail(pw_context* ctx, const Status& status) {

@@ -3,10 +3,10 @@
 #include <memory>
 #include <string>
 
-#include "pdfword/config.hpp"
-#include "pdfword/office_runner.hpp"
-#include "pdfword/pdf_backend.hpp"
-#include "pdfword/result.hpp"
+#include "jianpdf/config.hpp"
+#include "jianpdf/office_runner.hpp"
+#include "jianpdf/pdf_backend.hpp"
+#include "jianpdf/result.hpp"
 
 namespace pw {
 

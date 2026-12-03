@@ -1,6 +1,6 @@
-#include "pdfword/pdf_backend.hpp"
-#include "pdfword/i18n.hpp"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/pdf_backend.hpp"
+#include "jianpdf/i18n.hpp"
+#include "jianpdf/path_util.hpp"
 
 namespace pw {
 
@@ -34,7 +34,7 @@ public:
     std::string name() const override { return "stub"; }
     bool available() const override { return false; }
     std::string unavailableReason() const override {
-        return pw::i18n::t("构建时未启用 MuPDF（CMake 选项 PDFWORD_WITH_MUPDF=OFF 或未找到 SDK）");
+        return pw::i18n::t("构建时未启用 MuPDF（CMake 选项 JIANPDF_WITH_MUPDF=OFF 或未找到 SDK）");
     }
 
     Result<std::shared_ptr<IPdfDocument>> open(const fs::path& path,

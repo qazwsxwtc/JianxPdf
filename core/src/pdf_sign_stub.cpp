@@ -5,19 +5,19 @@
 // 所以只有"两个依赖缺一个"时，才由这个文件补上空实现，让 UI/CLI 能明确说
 // "当前构建不支持"，而不是链接失败或者悄悄签出一个坏文件。
 
-#include "pdfword/i18n.hpp"
-#include "pdfword/signature.hpp"
+#include "jianpdf/i18n.hpp"
+#include "jianpdf/signature.hpp"
 
-#if !defined(PDFWORD_HAVE_MUPDF) || !defined(PDFWORD_HAVE_OPENSSL)
+#if !defined(JIANPDF_HAVE_MUPDF) || !defined(JIANPDF_HAVE_OPENSSL)
 
 namespace pw {
 
 bool signatureAvailable(std::string* why) {
     if (why != nullptr) {
-#if !defined(PDFWORD_HAVE_MUPDF)
+#if !defined(JIANPDF_HAVE_MUPDF)
         *why = pw::i18n::t("当前构建未启用 MuPDF，无法做数字签名");
 #else
-        *why = pw::i18n::t("当前构建未启用 OpenSSL，无法做数字签名（重新配置时打开 PDFWORD_WITH_OPENSSL）");
+        *why = pw::i18n::t("当前构建未启用 OpenSSL，无法做数字签名（重新配置时打开 JIANPDF_WITH_OPENSSL）");
 #endif
     }
     return false;

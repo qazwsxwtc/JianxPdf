@@ -20,10 +20,10 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
-#include <pdfword/ocr.hpp>
+#include <jianpdf/ocr.hpp>
 
 #include "DialogCommon.h"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 OcrDialog::OcrDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& source,
                      QWidget* parent)

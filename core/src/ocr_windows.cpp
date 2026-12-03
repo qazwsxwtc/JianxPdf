@@ -2,13 +2,13 @@
 // 优点：离线、不需要下发模型文件、识别质量对印刷体够好，并且直接给出词级矩形，
 // 正好用来把文字写回 PDF 做不可见文字层。
 // 编译依赖：Windows 10 SDK 自带的 cppwinrt 头文件 + WindowsApp.lib（CMake 里已配）。
-#include "pdfword/ocr.hpp"
-#include "pdfword/i18n.hpp"
+#include "jianpdf/ocr.hpp"
+#include "jianpdf/i18n.hpp"
 
 #include <algorithm>
 #include <string>
 
-#if defined(_WIN32) && defined(PDFWORD_HAVE_WINRT_OCR)
+#if defined(_WIN32) && defined(JIANPDF_HAVE_WINRT_OCR)
 
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
@@ -195,7 +195,7 @@ std::string ocrCapabilityReport() {
 
 }  // namespace pw
 
-#else  // 非 Windows，或没打开 PDFWORD_HAVE_WINRT_OCR
+#else  // 非 Windows，或没打开 JIANPDF_HAVE_WINRT_OCR
 
 namespace pw {
 

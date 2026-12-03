@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "pdfword/edit.hpp"
-#include "pdfword/redact.hpp"
+#include "jianpdf/edit.hpp"
+#include "jianpdf/redact.hpp"
 
 namespace pw {
 namespace redact_detail {

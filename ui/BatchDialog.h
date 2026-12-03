@@ -8,7 +8,7 @@
 #include <QStringList>
 #include <QThreadPool>
 
-#include <pdfword/pdf_backend.hpp>
+#include <jianpdf/pdf_backend.hpp>
 
 namespace pw {
 class Converter;

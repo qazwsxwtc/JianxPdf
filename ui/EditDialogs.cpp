@@ -36,7 +36,7 @@
 
 #include "DialogCommon.h"
 #include "PdfViewWidget.h"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 namespace {
 
@@ -136,7 +136,7 @@ AnnotDialog::AnnotDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString
     form->addRow(TR("不透明度"), opacity_);
 
     author_ = new QLineEdit(this);
-    author_->setText(QStringLiteral("Pdf-Toolkit"));
+    author_->setText(QStringLiteral("JianPdf"));
     form->addRow(TR("作者"), author_);
 
     auto* pageRow = new QHBoxLayout();

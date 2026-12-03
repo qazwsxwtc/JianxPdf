@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-#include "pdfword/converter.hpp"
+#include "jianpdf/converter.hpp"
 
 namespace pw {
 

@@ -1,5 +1,5 @@
-#include "pdfword/page_selection.hpp"
-#include "pdfword/i18n.hpp"
+#include "jianpdf/page_selection.hpp"
+#include "jianpdf/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>

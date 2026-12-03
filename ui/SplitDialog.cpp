@@ -16,7 +16,7 @@
 #include <QVBoxLayout>
 
 #include "DialogCommon.h"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 SplitDialog::SplitDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& source,
                          QWidget* parent)

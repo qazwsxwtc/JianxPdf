@@ -1,5 +1,5 @@
-#include "pdfword/config.hpp"
-#include "pdfword/i18n.hpp"
+#include "jianpdf/config.hpp"
+#include "jianpdf/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -14,7 +14,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 #endif
 
 namespace pw {
@@ -74,7 +74,7 @@ std::string envOr(const char* name, const std::string& fallback) {
 
 fs::path defaultWorkDir(const fs::path& exeDir) {
     std::string local = envOr("LOCALAPPDATA", "");
-    if (!local.empty()) return fsPath(local) / "Pdf-Toolkit" / "work";
+    if (!local.empty()) return fsPath(local) / "JianPdf" / "work";
     return exeDir / "work";
 }
 
@@ -172,11 +172,11 @@ Config loadConfig(const fs::path& exePath, const fs::path& configFile) {
         cfg.executableDir = fs::current_path(ec);
     }
 
-    // 1) ini：显式参数 > 同目录 pdfword.ini > 环境变量 PW_CONFIG
+    // 1) ini：显式参数 > 同目录 JianPdf.ini > 环境变量 PW_CONFIG
     fs::path iniPath = configFile;
     if (iniPath.empty()) {
         std::error_code ec;
-        fs::path beside = cfg.executableDir / "pdfword.ini";
+        fs::path beside = cfg.executableDir / "JianPdf.ini";
         if (existsLong(beside)) {
             iniPath = beside;
         } else {
@@ -317,7 +317,7 @@ std::string libreOfficeSetupHint(const Config& config) {
     if (config.libreOfficeDisabled) {
         return pw::i18n::t("（PW_LIBREOFFICE_DISABLE 已开启，去掉该环境变量后重启即可启用文档转换）");
     }
-    return pw::i18n::t("（填法：在 ") + fsUtf8(config.executableDir / "pdfword.ini") +
+    return pw::i18n::t("（填法：在 ") + fsUtf8(config.executableDir / "JianPdf.ini") +
            pw::i18n::t(" 里加一行 libre_office=<soffice.exe 或 LibreOffice 目录>，或设环境变量 PW_LIBREOFFICE_PATH）");
 }
 
@@ -326,7 +326,7 @@ std::string describeLibreOffice(const Config& config) {
         return pw::i18n::t("LibreOffice: 已关闭（PW_LIBREOFFICE_DISABLE 生效，docx ⇄ pdf 转换不可用；PDF 预览等其他功能不受影响）");
     }
     if (!config.libreOfficeConfigured()) {
-        const std::string ini = fsUtf8(config.executableDir / "pdfword.ini");
+        const std::string ini = fsUtf8(config.executableDir / "JianPdf.ini");
         std::string msg = pw::i18n::t("LibreOffice: 未配置（docx ⇄ pdf 转换不可用）");
         msg += pw::i18n::t("\n  填法：在 ") + ini + pw::i18n::t(" 里加一行  libre_office=<soffice.exe 或 LibreOffice 目录>");
         msg += pw::i18n::t("\n  或设环境变量 PW_LIBREOFFICE_PATH");

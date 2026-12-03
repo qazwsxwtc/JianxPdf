@@ -29,7 +29,7 @@
 
 #include "DialogCommon.h"
 #include "PdfViewWidget.h"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 namespace {
 

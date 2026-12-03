@@ -5,7 +5,7 @@
 #include <QStringList>
 #include <memory>
 
-#include "pdfword/pdf_backend.hpp"
+#include "jianpdf/pdf_backend.hpp"
 
 class QLabel;
 class QListWidget;

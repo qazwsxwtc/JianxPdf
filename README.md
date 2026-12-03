@@ -1,7 +1,7 @@
-# Pdf-Toolkit
+# 简牍Pdf（JianPdf）
 
 <p align="center">
-  <img src="ui/resources/pdftoolkit.png" width="128" alt="Pdf-Toolkit logo">
+  <img src="ui/resources/JianPdf.png" width="128" alt="简牍Pdf logo">
 </p>
 
 **简体中文** | [English](README_EN.md)
@@ -9,29 +9,28 @@
 C++ + Qt 的 PDF / Word 转换与预览工具。**核心能力全部在被 Qt 隔离的 `core` 里**，
 Qt 只负责界面，同一条链路另有 CLI 和 C ABI 两种入口，方便以后直接套 web 壳。
 
-> 产品名是 **Pdf-Toolkit**；工程里的技术标识仍沿用 `pdfword`（target / exe 名
-> `pdftoolkit.exe`、`pdfword_cli.exe`、`pdfword.dll`、头文件目录 `pdfword/`、
-> CMake 选项 `PDFWORD_*`、配置 `pdfword.ini`、环境变量 `PDFWORD_*`、
-> 仓库目录 `D:\media\pdfword`）。改产品名不动这些标识，是为了不给 web 壳的
-> C ABI、脚本和既有构建目录制造连锁改动。
+> 中文名 **简牍Pdf**，英文名 **JianPdf**；工程标识也统一成同一套名字：界面 exe
+> `JianPdf.exe`、命令行 `JianPdf-cli.exe`、C ABI `JianPdf.dll`、头文件目录 `jianpdf/`、
+> CMake 选项 `JIANPDF_*`、构建 target `jianpdf_*`、配置 `JianPdf.ini`、环境变量 `JIANPDF_*`。
+> 只有仓库目录本身还叫 `D:\media\pdfword`（没改磁盘目录，构建脚本默认路径仍按它）。
 
 ```
 pdfword/
 ├── core/          纯 C++17，无 Qt、无第三方库（MuPDF 可选）
-│   ├── include/pdfword/    公共头（result / config / pdf_backend / converter / job ...）
+│   ├── include/jianpdf/    公共头（result / config / pdf_backend / converter / job ...）
 │   ├── src/                实现（LibreOffice 调用、OOXML 生成、PDF 后端、OCR 引擎）
-│   └── capi/               稳定 C ABI（pdfword.dll），web 壳的接入点
+│   └── capi/               稳定 C ABI（JianPdf.dll），web 壳的接入点
 ├── ui/            Qt 6 Widgets：可停靠文件面板 + PDF 预览 + 菜单化工具（只调 core）
-│   └── resources/           logo（pdftoolkit.png / .ico）+ icons.qrc + pdftoolkit.rc
+│   └── resources/           logo（JianPdf.png / .ico）+ icons.qrc + JianPdf.rc
 ├── cli/           命令行：doctor / convert / info / text / render / merge / split / watermark / imgwatermark / ocr / outline / set-outline / sign / verify
 ├── tests/         冒烟测试（无外部依赖，ctest 可跑）
 ├── cmake/         FindMuPDF.cmake
-├── config/        pdfword.ini 模板（外部依赖路径都在这里注入）
+├── config/        JianPdf.ini 模板（外部依赖路径都在这里注入）
 └── docs/          架构说明 + 依赖接入步骤
 ```
 
-> **发布前必读**：`-DPDFWORD_WITH_MUPDF=ON` 会把 **MuPDF（AGPL-3.0 / Artifex 商业双授权）**
-> 静态链进 `pdftoolkit.exe` / `pdfword.dll` / `pdfword_cli.exe`。要对外分发这套二进制，
+> **发布前必读**：`-DJIANPDF_WITH_MUPDF=ON` 会把 **MuPDF（AGPL-3.0 / Artifex 商业双授权）**
+> 静态链进 `JianPdf.exe` / `JianPdf.dll` / `JianPdf-cli.exe`。要对外分发这套二进制，
 > 就得按 AGPL-3.0 把整个软件的源码一起给出去，或者先找 Artifex 买商业许可。
 > 详见文末「[许可与 MuPDF 约束](#许可与-mupdf-约束发布前必读)」。
 
@@ -43,9 +42,9 @@ pdfword/
 - **菜单切换**：菜单栏最右一个顶级菜单 `语言(L)` → `Language(L)`，三项互斥单选：
   `跟随系统` / `简体中文` / `English`，当前生效的那一项打勾。
   切换后**立刻整窗换文案**，不用重启进程；文件列表、当前预览文件、当前页、缩放比例都会原样保留。
-- **配置文件**：`pdfword.ini` 里的一行 `language=auto|zh|en`（`auto` 就是跟随系统；
+- **配置文件**：`JianPdf.ini` 里的一行 `language=auto|zh|en`（`auto` 就是跟随系统；
   也认 `zh_CN` / `en_US` 这种写法）。ini 的查找顺序：环境变量 `PW_CONFIG` 指向的文件 >
-  exe 同目录下的 `pdfword.ini`。菜单切换只会改写这一行，其余配置原样不动。
+  exe 同目录下的 `JianPdf.ini`。菜单切换只会改写这一行，其余配置原样不动。
 - **覆盖范围**：不只界面控件。菜单、对话框、按钮、状态栏、日志窗口、书签面板、
   以及 core 层返回的错误/状态消息（"PDF 后端: …"、"页码 N 超出范围（本文件共 M 页）"、
   "_已编辑.pdf" 这类产物名后缀）都在同一张表里，所以 CLI 和 C ABI 的输出也跟着语言走。
@@ -67,11 +66,11 @@ cmake --preset msvc-x64
 cmake --build --preset release
 ```
 
-产物在 `build/msvc-x64/bin`：`pdftoolkit.exe`、`pdfword_cli.exe`、`pdfword.dll`、`pdfword_tests.exe`。
-（界面 exe 的 target 名是 `pdfword_ui`，产物文件名由 `OUTPUT_NAME` 定成产品名 `pdftoolkit.exe`；
-命令行与 DLL 沿用工程标识 `pdfword_cli.exe` / `pdfword.dll`。）
+产物在 `build/msvc-x64/bin`：`JianPdf.exe`、`JianPdf-cli.exe`、`JianPdf.dll`、`jianpdf_tests.exe`。
+（界面 exe 的 target 名是 `jianpdf_ui`，产物文件名由 `OUTPUT_NAME` 定成产品名 `JianPdf.exe`；
+命令行与 DLL 沿用工程标识 `JianPdf-cli.exe` / `JianPdf.dll`。）
 
-Qt 运行库：`D:\Qt\6.12.0\msvc2022_64\bin\windeployqt.exe --release build\msvc-x64\bin\pdftoolkit.exe`
+Qt 运行库：`D:\Qt\6.12.0\msvc2022_64\bin\windeployqt.exe --release build\msvc-x64\bin\JianPdf.exe`
 
 ### 应用图标（logo）
 
@@ -79,9 +78,9 @@ Qt 运行库：`D:\Qt\6.12.0\msvc2022_64\bin\windeployqt.exe --release build\msv
 
 | 文件 | 作用 |
 | --- | --- |
-| `ui/resources/pdftoolkit.png` | 256×256 透明底，运行时 `QApplication::setWindowIcon()` / 主窗口 / 关于窗口都用它（`ui/AppIcon.cpp` 里取 `:/icons/pdftoolkit.png`） |
-| `ui/resources/pdftoolkit.ico` | 16/24/32/48/64/128/256 七个尺寸，给任务栏、标题栏、Alt-Tab 用 |
-| `ui/resources/pdftoolkit.rc` | `IDI_ICON1 ICON "pdftoolkit.ico"`，只编进 `pdftoolkit.exe` —— 这是**资源管理器里看到的文件图标** |
+| `ui/resources/JianPdf.png` | 256×256 透明底，运行时 `QApplication::setWindowIcon()` / 主窗口 / 关于窗口都用它（`ui/AppIcon.cpp` 里取 `:/icons/JianPdf.png`） |
+| `ui/resources/JianPdf.ico` | 16/24/32/48/64/128/256 七个尺寸，给任务栏、标题栏、Alt-Tab 用 |
+| `ui/resources/JianPdf.rc` | `IDI_ICON1 ICON "JianPdf.ico"`，只编进 `JianPdf.exe` —— 这是**资源管理器里看到的文件图标** |
 | `ui/resources/icons.qrc` | Qt 资源清单（`set(CMAKE_AUTORCC ON)` 自动编译） |
 
 换 logo 就替换那两张图（保持 256×256 透明底、ico 多尺寸），重新构建即可，代码不用动。
@@ -89,7 +88,7 @@ Qt 运行库：`D:\Qt\6.12.0\msvc2022_64\bin\windeployqt.exe --release build\msv
 
 ### 带 MuPDF 的完整构建（PDF 能力全开）
 
-MuPDF 由 vcpkg 的 `libmupdf` 端口提供，装好后用 `PDFWORD_WITH_MUPDF=ON` 构建：
+MuPDF 由 vcpkg 的 `libmupdf` 端口提供，装好后用 `JIANPDF_WITH_MUPDF=ON` 构建：
 
 ```powershell
 D:\vcpkg\vcpkg.exe install libmupdf:x64-windows
@@ -97,7 +96,7 @@ D:\vcpkg\vcpkg.exe install libmupdf:x64-windows
 cmake -S . -B build/mupdf -G "Visual Studio 17 2022" -A x64 `
       -DCMAKE_PREFIX_PATH=D:/Qt/6.12.0/msvc2022_64 `
       -DCMAKE_TOOLCHAIN_FILE=D:/vcpkg/scripts/buildsystems/vcpkg.cmake `
-      -DPDFWORD_WITH_MUPDF=ON
+      -DJIANPDF_WITH_MUPDF=ON
 cmake --build build/mupdf --config Release --parallel
 ```
 
@@ -117,7 +116,7 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 ```
 
 `core/CMakeLists.txt` 自己 `find_package(OpenSSL COMPONENTS Crypto)`，找到就定义
-`PDFWORD_HAVE_OPENSSL` 并链接进来，配置阶段打印一行 `-- 签名: 使用 OpenSSL 3.x.x`；
+`JIANPDF_HAVE_OPENSSL` 并链接进来，配置阶段打印一行 `-- 签名: 使用 OpenSSL 3.x.x`；
 找不到时签名功能自动退化成“返回 BackendMissing”，其余 PDF 功能不受影响。
 
 ### OCR 引擎的编译前提（Windows 内置 OCR）
@@ -127,7 +126,7 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 `%SystemDrive%\Program Files (x86)\Windows Kits\10\Include`、`%SystemDrive%\Program Files\Windows Kits\10\Include`
 以及本机这种把 SDK 装在 `D:\Windows Kits\10\Include` 的情况，逐个 glob `10.*` 倒序取最新版本。
 
-- 找到 → 定义 `PDFWORD_HAVE_WINRT_OCR=1`、链 `WindowsApp.lib`，配置阶段打印
+- 找到 → 定义 `JIANPDF_HAVE_WINRT_OCR=1`、链 `WindowsApp.lib`，配置阶段打印
   `OCR: 使用 Windows 内置 OCR（cppwinrt=…）`；
 - 找不到 → 打印 `OCR: 没找到 Windows SDK 的 cppwinrt 目录，跳过 Windows OCR`，
   `makeOcrEngine()` 返回空，`ocr()` 直接回 `BackendMissing`（其余 PDF 能力不受影响）。
@@ -142,7 +141,7 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 - **Qt**：`QString::toStdString()` 返回的是本地 8 位编码，不是 UTF-8。路径必须写成
   `pw::fsPath(QString.toUtf8().toStdString())`。
 - **core**：`std::string` 只当 UTF-8 用；进 `fs::path` 走 `pw::fsPath()`；出到日志/消息走 `pw::fsUtf8()`。
-- **C ABI**：`pdfword.dll` 的契约就是“字符串一律 UTF-8”，写在 `core/capi/pdfword_c.h`。
+- **C ABI**：`JianPdf.dll` 的契约就是“字符串一律 UTF-8”，写在 `core/capi/jianpdf_c.h`。
 - **MuPDF 1.26**：窄路径接口底层是 `fopen`，按系统 ANSI 解释文件名。所以一律绕开：
   打开 = `fz_open_file_w` → `pdf_open_document_with_stream`（通用文档 `fz_open_document_with_stream` + magic），
   保存 = `_wfopen(L"wb")` + `fz_new_output_with_file_ptr` + `pdf_write_document`（1.26 没有
@@ -187,7 +186,7 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 
 界面/CLI 里那句 `LibreOffice: …` 就是探测结果。程序按下面顺序找 `soffice.exe`，第一个能跑通的就用：
 
-1. `pdfword.ini` 里的 `libre_office=<soffice.exe 或 LibreOffice 目录>`（ini 放 **exe 同目录**）；
+1. `JianPdf.ini` 里的 `libre_office=<soffice.exe 或 LibreOffice 目录>`（ini 放 **exe 同目录**）；
 2. 环境变量 `PW_LIBREOFFICE_PATH`；
 3. 便携版：exe 同目录下的 `LibreOffice\program\soffice.exe`，或 exe 同目录的 `soffice.exe`；
 4. 注册表 `HKLM` / `HKCU` × 64/32 位视图的
@@ -205,12 +204,12 @@ D:\vcpkg\vcpkg.exe install openssl:x64-windows
 
 ```
 LibreOffice: 未配置（docx ⇄ pdf 转换不可用）
-  填法：在 D:\media\pdfword\publish\pdfword.ini 里加一行  libre_office=<soffice.exe 或 LibreOffice 目录>
+  填法：在 D:\media\pdfword\publish\JianPdf.ini 里加一行  libre_office=<soffice.exe 或 LibreOffice 目录>
   或设环境变量 PW_LIBREOFFICE_PATH
   已尝试：C:\LibreOffice\program\soffice.exe、C:\Program Files\LibreOffice\program\soffice.exe…等 16 处
 ```
 
-最小可用的 `pdfword.ini`：
+最小可用的 `JianPdf.ini`：
 
 ```ini
 libre_office=D:\LibreOffice\program\soffice.exe
@@ -229,17 +228,17 @@ setx PW_LIBREOFFICE_DISABLE 1     # 新开的终端/重启程序后生效；删�
 此时报告显示“LibreOffice: 已关闭…（PDF 预览等其他功能不受影响）”，并且因为完全不扫盘，
 启动探测从 ~440 ms 降到 ~150 ms。点“开始转换 docx→pdf”会给出带 ini 路径的提示，不会卡住。
 
-锚点（已实测）：`pdfword_cli.exe doctor` 在装了 26.8 的机器上输出
+锚点（已实测）：`JianPdf-cli.exe doctor` 在装了 26.8 的机器上输出
 `LibreOffice: D:\LibreOffice\program\soffice.exe`；
-`pdfword_cli.exe convert 中文名.pdf 中文名.docx --to docx` 与回程 `docx → pdf` 都能出件。
+`JianPdf-cli.exe convert 中文名.pdf 中文名.docx --to docx` 与回程 `docx → pdf` 都能出件。
 
 ## 跑界面：先认准哪个 bin 目录
 
 两个构建目录的产物**同名**，双击错了就会看到“PDF 后端: stub（不可用）”：
 
-| 目录 | CMake 选项 | `pdftoolkit.exe` 体积 | 界面里的 PDF 后端 |
+| 目录 | CMake 选项 | `JianPdf.exe` 体积 | 界面里的 PDF 后端 |
 | --- | --- | --- | --- |
-| `build\mupdf` | `PDFWORD_WITH_MUPDF=ON` | ~37.8 MB（37,752,832 B） | `mupdf（可用）` |
+| `build\mupdf` | `JIANPDF_WITH_MUPDF=ON` | ~37.8 MB（37,752,832 B） | `mupdf（可用）` |
 | `build\msvc-x64` | 默认（OFF） | ~0.5 MB | `stub（不可用）` |
 
 ```powershell
@@ -249,33 +248,33 @@ pwsh -File scripts\run-ui.ps1 -Build skeleton   # 骨架界面，只能转 docx/
 
 体积是最快的判断依据：几十 MB = 静态链入了 MuPDF；几百 KB = 骨架。
 
-窗口标题是 `Pdf-Toolkit — PDF/Word 转换与预览`。**第一次启动**按主屏可用区域算位置并居中；
+窗口标题是 `简牍Pdf — PDF/Word 转换与预览`。**第一次启动**按主屏可用区域算位置并居中；
 本机这种 1536×864（任务栏上方 816 高）的屏幕上，窗口尺寸会自动收缩到 1280×752，
 不会露出任务栏或被切成两半。之后启动直接用上次关闭时记住的窗口几何（见下文“视图状态会记住”），
-想回到居中就把 `%APPDATA%\Pdf-Toolkit\Pdf-Toolkit.ini` 删掉。
-工作目录默认落在 `%LOCALAPPDATA%\Pdf-Toolkit\work`
-（旧版本是 `%LOCALAPPDATA%\PdfWord\work`，改名后不自动搬迁，旧目录留着不删）。
+想回到居中就把 `%APPDATA%\JianPdf\JianPdf.ini` 删掉。
+工作目录默认落在 `%LOCALAPPDATA%\JianPdf\work`
+（旧版本是 `%LOCALAPPDATA%\Pdf-Toolkit\work`，更早是 `PdfWord\work`；改名后不自动搬迁，旧目录留着不删）。
 
-> 如果还留着 `publish\pdftoolkit.exe` 那份独立分发副本（带 Qt DLL，可以整个文件夹拷给别人），
+> 如果还留着 `publish\JianPdf.exe` 那份独立分发副本（带 Qt DLL，可以整个文件夹拷给别人），
 > 它不会跟着 `build` 自动更新：改完代码要手动
-> `Copy-Item build\mupdf\bin\pdftoolkit.exe publish\pdftoolkit.exe -Force`。
+> `Copy-Item build\mupdf\bin\JianPdf.exe publish\JianPdf.exe -Force`。
 > 覆盖前先把正在跑的旧窗口关掉，否则会报“文件被占用”。
 
 **界面冒烟测试**（不需要屏幕，真实构造主窗口与四个对话框，并跑一次带密码的转换任务）：
 
 ```powershell
 # 一次性开启测试目标，然后构建并运行
-& "C:\Program Files\CMake\bin\cmake.exe" -S "D:\media\pdfword" -B "D:\media\pdfword\build\mupdf" -DPDFWORD_BUILD_UI_SMOKE=ON
-& "C:\Program Files\CMake\bin\cmake.exe" --build "D:\media\pdfword\build\mupdf" --config Release --target pdfword_ui_smoke --parallel
-.\build\mupdf\bin\pdfword_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf"
+& "C:\Program Files\CMake\bin\cmake.exe" -S "D:\media\pdfword" -B "D:\media\pdfword\build\mupdf" -DJIANPDF_BUILD_UI_SMOKE=ON
+& "C:\Program Files\CMake\bin\cmake.exe" --build "D:\media\pdfword\build\mupdf" --config Release --target jianpdf_ui_smoke --parallel
+.\build\mupdf\bin\jianpdf_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf"
 # 再带上密码参数，验证 JobQueue::enqueue 的 password 真到了 ConvertOptions
-.\build\mupdf\bin\pdfword_ui_smoke.exe ".\build\mupdf\out-test\enc_888888.pdf" 888888 ".\build\mupdf\out-test\smoke_pw.docx"
+.\build\mupdf\bin\jianpdf_ui_smoke.exe ".\build\mupdf\out-test\enc_888888.pdf" 888888 ".\build\mupdf\out-test\smoke_pw.docx"
 ```
 
 输出全是 `[ OK ]` 且退出码 0 即通过（**198 项断言 + 27 张截图**）。带密码样本时多 3 项任务断言、
 少的 2 项“合法范围”校验会换成 1 项“加密件读不到页数必须拦下”。覆盖点：
 
-- 主窗口 6 个顶级菜单（文件 / 转换 / PDF 工具 / 编辑与批注 / 视图 / 帮助）；窗口标题以 `Pdf-Toolkit` 开头；启动位置居中（与主屏可用区中心差 ≤12px）；
+- 主窗口 6 个顶级菜单（文件 / 转换 / PDF 工具 / 编辑与批注 / 视图 / 帮助）；窗口标题以 `简牍Pdf` 开头；启动位置居中（与主屏可用区中心差 ≤12px）；
   **顶部没有预览工具栏**（`findChild<QToolBar*>()` 为空，导航已挪进状态栏）；
   十七个入口（开始转换 / 合并 / 拆分 / 抽取 / 页面编辑 ‖ 元数据 / 加密解密 / 压缩 / 水印 / 红敏脱敏 / 图片转 PDF / OCR 文字识别 ‖ 修改文字图片 / 注释批注 / 添加超链接 / 查找替换 / 表单处理）
   都在菜单里，且 PDF 工具菜单里不再有“文档工具…”；
@@ -295,7 +294,7 @@ pwsh -File scripts\run-ui.ps1 -Build skeleton   # 骨架界面，只能转 docx/
   缩到 50% 横向归零；“适应宽度”后横向 `maximum() == 0` 且画布不超视口；
   “适应窗口”后横向不出条、单页整页高度装进视口（后面几页继续往下滚）；向 viewport 投一个
   `Ctrl + wheel` 事件后缩放比例确实变大
-- **视图状态持久化**：冒烟把 QSettings 指到 `%TEMP%\pdfword-ui-smoke-settings`（不碰用户真实布局），
+- **视图状态持久化**：冒烟把 QSettings 指到 `%TEMP%\jianpdf-ui-smoke-settings`（不碰用户真实布局），
   先切靠右 → 收起导航条 → 隐藏日志 → 隐藏文件列表 → 隐藏书签面板，`window.close()` 触发保存，
   再造一个 `MainWindow` 重开：断言日志仍隐藏、文件列表仍隐藏、书签面板仍隐藏、`dockRightAction` 仍勾选、
   `isNavCollapsed()` 仍为真，且 INI 目录确实生成（收尾把书签面板显示回来，免得下次启动少一块面板）
@@ -326,7 +325,7 @@ pwsh -File scripts\run-ui.ps1 -Build skeleton   # 骨架界面，只能转 docx/
 第 5 个参数是截图目录，会在那里把主窗口和各对话框各 `grab()` 成一张 PNG（共 27 张）：
 
 ```powershell
-.\build\mupdf\bin\pdfword_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf" "" "" "D:\media\pdfword\build\mupdf\ui-shots"
+.\build\mupdf\bin\jianpdf_ui_smoke.exe "C:\Users\Lenovo\Desktop\tst\iw8ben.pdf" "" "" "D:\media\pdfword\build\mupdf\ui-shots"
 ```
 
 `main-window / main-window-scroll / main-window-right / main-window-log-hidden / main-window-zoom /
@@ -368,7 +367,7 @@ form-dialog` **二十六张图**可以直接打开看布局，
 | 视图(&V) | **两级子菜单**：`文件列表 ▸`（显示文件列表 / 隐藏文件列表 ‖ 靠左 / 靠右）+ `日志窗口 ▸`（显示 / 隐藏）+ `书签目录 ▸`（显示书签目录 / 隐藏书签目录）+ `缩放 ▸`（放大一档 / 缩小一档 ‖ 适应宽度 / 适应窗口 / 实际大小 100%） | 文件面板显隐与停靠位置（也可直接把面板拖成浮动窗口）；日志窗口显隐；书签面板显隐；缩放与适应 |
 | 帮助(&H) | 能力报告 | 弹出后端 / LibreOffice / OCR 诊断（LibreOffice 版本取自缓存，还没转换过就写"未检测"） |
 | 帮助(&H) | LibreOffice 下载… | 从 LibreOffice 官网查最新稳定版，下载 Windows x64 安装包（MSI）到「下载」目录；完成后询问是否立即安装 |
-| 帮助(&H) | 关于 Pdf-Toolkit… | 简介 + 版本号（取自 `project(Pdf-Toolkit VERSION …)`，现为 0.0.12）+ 联系人 / 邮箱（邮箱可点，走默认邮件客户端） |
+| 帮助(&H) | 关于 简牍Pdf… | 简介 + 版本号（取自 `project(JianPdf VERSION …)`，现为 0.0.12）+ 联系人 / 邮箱（邮箱可点，走默认邮件客户端） |
 
 **PDF 工具菜单项**
 
@@ -439,7 +438,7 @@ form-dialog` **二十六张图**可以直接打开看布局，
 | 层 | 入口 |
 | --- | --- |
 | core | `IPdfBackend::replaceTextAt(input, output, page, rect, text, opts, password)`、`addTextAt(...)`（`page` 是 0 基，`opts.deleteOnly` 只盖不写，`opts.fontSize=0` 自适应） |
-| CLI | `pdfword_cli replace-at <in> <out> <页号1基> "x0,y0,x1,y1" "新文字" [--delete-only] [--color #rrggbb] [--font-size N]`、`add-text <in> <out> <页号> "rect" "文字" [--font-size N]` |
+| CLI | `jianpdf_cli replace-at <in> <out> <页号1基> "x0,y0,x1,y1" "新文字" [--delete-only] [--color #rrggbb] [--font-size N]`、`add-text <in> <out> <页号> "rect" "文字" [--font-size N]` |
 | C ABI | `pw_pdf_replace_text_at(ctx, in, out, page, x0, y0, x1, y1, text, delete_only, color, font_size, password)`、`pw_pdf_add_text_at(...)` |
 
 **书签 / 目录面板**（`视图 → 书签目录`，默认在右侧，可以拖到左侧或拖成独立窗口）
@@ -495,7 +494,7 @@ PDF 里的“书签”和“目录”是同一个东西（文档里那棵 `/Outl
 | 底部导航条（状态栏那一行）收起 / 展开 | `view/navCollapsed` | 收起状态下重开还是收起，只剩一个 `◂ 展开` |
 | 书签 / 目录面板显隐 | `view/bookmarkVisible` | 与 `window/dockState` 配合：`saveState()` 不存隐藏的 dock，显隐另存一份 |
 
-落盘位置 `%APPDATA%\Pdf-Toolkit\Pdf-Toolkit.ini`（跟工作目录 `%LOCALAPPDATA%\Pdf-Toolkit\work` 分开）。
+落盘位置 `%APPDATA%\JianPdf\JianPdf.ini`（跟工作目录 `%LOCALAPPDATA%\JianPdf\work` 分开）。
 **删掉这个文件就等于恢复默认布局**：窗口居中、文件列表靠左且显示、日志窗口显示（640:140）、书签面板显示在右侧、导航条展开。
 
 **缩放与连续滚动**：所有页竖着排成一条画布（页与页之间 14px 浅灰缝），拿滚轮或拖右侧滚动条就能一路往下看，
@@ -594,11 +593,11 @@ CLI 等价能力：
 
 ```powershell
 # 签名（不写 --rect/--invisible 时默认盖在右下角；--corner br|bl|tr|tl 换角）
-.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 `
+.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 `
     --name "张三" --reason "确认合同内容" --location "武汉" --page 1 --corner br --certify
-.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --invisible      # 只签不画
-.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --rect "40,700,230,762"
-.\build\mupdf\bin\pdfword_cli.exe verify signed.pdf                                   # 逐条校验，有不通过返回码 3
+.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --invisible      # 只签不画
+.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --rect "40,700,230,762"
+.\build\mupdf\bin\JianPdf-cli.exe verify signed.pdf                                   # 逐条校验，有不通过返回码 3
 ```
 
 签名能力依赖 OpenSSL：CMake 找到 OpenSSL（vcpkg 的 `openssl` 即可）就自动打开，
@@ -641,9 +640,9 @@ CLI 等价能力：
 
 ```powershell
 # 把签名图贴到第 1 页的 (400,600)-(560,680)（单位 pt，左上原点）
-.\build\mupdf\bin\pdfword_cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png
+.\build\mupdf\bin\JianPdf-cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png
 # 拉伸铺满 + 70% 不透明度 + 顺时针 5°
-.\build\mupdf\bin\pdfword_cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png `
+.\build\mupdf\bin\JianPdf-cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png `
     --stretch --opacity 0.7 --rotate 5
 ```
 
@@ -661,75 +660,75 @@ pwsh -File packaging\build-installer.ps1
 
 | 产物 | 内容 | 用途 |
 | --- | --- | --- |
-| `dist\Pdf-Toolkit-<ver>-win64-portable.zip` | 主程序 + 运行库（目录结构原样） | 绿色版，解压双击 `pdftoolkit.exe` 就能用 |
-| `dist\Pdf-Toolkit-<ver>-win64-setup.exe` | Inno Setup 编译的单文件安装包 | 常规安装：向导、开始菜单 / 桌面快捷方式、卸载项 |
+| `dist\JianPdf-<ver>-win64-portable.zip` | 主程序 + 运行库（目录结构原样） | 绿色版，解压双击 `JianPdf.exe` 就能用 |
+| `dist\JianPdf-<ver>-win64-setup.exe` | Inno Setup 编译的单文件安装包 | 常规安装：向导、开始菜单 / 桌面快捷方式、卸载项 |
 
 细节：
 
-- 版本号自动从 `CMakeLists.txt` 的 `project(Pdf-Toolkit VERSION …)` 读，跟「关于」窗口显示的
+- 版本号自动从 `CMakeLists.txt` 的 `project(JianPdf VERSION …)` 读，跟「关于」窗口显示的
   是同一个值，不用改两处。
-- 打包只带**界面程序**：`pdfword_cli.exe` / `pdfword.dll` 不进包（它们是给命令行和 web 壳的，
+- 打包只带**界面程序**：`JianPdf-cli.exe` / `JianPdf.dll` 不进包（它们是给命令行和 web 壳的，
   要一起发就改 `build-installer.ps1` 里的 `$exclude`）。
-- 安装默认落 `%LOCALAPPDATA%\Programs\Pdf-Toolkit`，`PrivilegesRequired=lowest`，
-  **不弹 UAC**。要装进 Program Files，把 `packaging\pdftoolkit.iss` 的
+- 安装默认落 `%LOCALAPPDATA%\Programs\JianPdf`，`PrivilegesRequired=lowest`，
+  **不弹 UAC**。要装进 Program Files，把 `packaging\JianPdf.iss` 的
   `PrivilegesRequired` 改成 `admin`。
 - 安装界面中英双语（`packaging\langs\ChineseSimplified.isl` 是 Inno 官方仓库的翻译，
   安装时按系统语言自动选）。
-- 安装包图标用 `ui\resources\pdftoolkit.ico`，和程序图标同一个。
+- 安装包图标用 `ui\resources\JianPdf.ico`，和程序图标同一个。
 - 只重编安装包、跳过 zip：`pwsh -File packaging\build-installer.ps1 -SkipPortable`。
 - 静默装到指定目录（自测用）：
 
   ```powershell
-  .\dist\Pdf-Toolkit-0.0.12-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
+  .\dist\JianPdf-0.0.12-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
   ```
 
-### PDF 关联：右键「打开方式」里出现 Pdf-Toolkit
+### PDF 关联：右键「打开方式」里出现 简牍Pdf
 
-安装向导里有一项任务 **“把 Pdf-Toolkit 加入 PDF 的打开方式菜单”**（默认勾选，`/TASKS="pdfassoc"` 可静默指定），
+安装向导里有一项任务 **“把 简牍Pdf 加入 PDF 的打开方式菜单”**（默认勾选，`/TASKS="pdfassoc"` 可静默指定），
 装完后：
 
-- `.pdf` 的右键菜单 →「打开方式」里出现 **Pdf-Toolkit**（图标是程序自己的 logo）；
+- `.pdf` 的右键菜单 →「打开方式」里出现 **简牍Pdf**（图标是程序自己的 logo）；
 - 在 Windows 「默认应用」里也能把它选成默认 PDF 程序。
 
 **它只登记为候选程序，不会抢走你现在的默认程序** —— 这是有意的：安装器不该替你改默认应用。
-装了两份同名安装时，后装的那份会覆盖 `Applications\pdftoolkit.exe` 的路径。
+装了两份同名安装时，后装的那份会覆盖 `Applications\JianPdf.exe` 的路径。
 
 注册表具体动的是这三处（`PrivilegesRequired=lowest` 时落在 `HKCU\Software\Classes`）：
 
 | 键 | 作用 |
 | --- | --- |
-| `Applications\pdftoolkit.exe`（`FriendlyAppName` + `DefaultIcon` + `shell\open\command`） | 「打开方式」列表靠它认出这个 exe，名字显示为 `Pdf-Toolkit` |
-| `.pdf\OpenWithProgids` 下的值 `PdfToolkit.Document` | 把我们的 ProgId 挂到 `.pdf` 的候选程序里 |
-| `PdfToolkit.Document`（类型名 / 图标 / 打开命令） | ProgId 本体，打开命令是 `"<安装目录>\pdftoolkit.exe" "%1"` |
+| `Applications\JianPdf.exe`（`FriendlyAppName` + `DefaultIcon` + `shell\open\command`） | 「打开方式」列表靠它认出这个 exe，名字显示为 `简牍Pdf` |
+| `.pdf\OpenWithProgids` 下的值 `JianPdf.Document` | 把我们的 ProgId 挂到 `.pdf` 的候选程序里 |
+| `JianPdf.Document`（类型名 / 图标 / 打开命令） | ProgId 本体，打开命令是 `"<安装目录>\JianPdf.exe" "%1"` |
 
-卸载时只删自己那一条（`Applications\pdftoolkit.exe`、`PdfToolkit.Document` 整键，
-`.pdf\OpenWithProgids` 只删 `PdfToolkit.Document` 这个值），其它程序的候选原样保留。
+卸载时只删自己那一条（`Applications\JianPdf.exe`、`JianPdf.Document` 整键，
+`.pdf\OpenWithProgids` 只删 `JianPdf.Document` 这个值），其它程序的候选原样保留。
 
 安装器带 `ChangesAssociations=yes`，装完会通知 Shell 刷新关联缓存，通常立刻就能看到，
 个别机器要等下次登录或重启资源管理器。
 
-**打开命令是命令行传文件的**：`pdftoolkit.exe "C:\a.pdf"`。程序启动时会把命令行里的文件全部加进
+**打开命令是命令行传文件的**：`JianPdf.exe "C:\a.pdf"`。程序启动时会把命令行里的文件全部加进
 待处理列表，并直接预览其中第一个 PDF；多个文件一起“打开方式”也认（`argv` 用宽字符版
 `CommandLineToArgvW` 取，中文 / 日文 / 阿拉伯文路径都不会读坏）。拖到 exe 图标上、
-拖到 `pdftoolkit.exe` 快捷方式上，效果一样。
+拖到 `JianPdf.exe` 快捷方式上，效果一样。
 
 ## 当前状态（说清楚哪些是真跑通了，哪些还没）
 
-以下“已验证”均指在 `build\mupdf`（`PDFWORD_WITH_MUPDF=ON`，MuPDF 1.26.10 + LibreOffice 26.8.3.1）
+以下“已验证”均指在 `build\mupdf`（`JIANPDF_WITH_MUPDF=ON`，MuPDF 1.26.10 + LibreOffice 26.8.3.1）
 上真机跑过，样例是 `D:\media\lecture_1.pdf`（63 页横版）与 `D:\media\lecture_10.pdf`（82 页竖版）：
 
 | 能力 | 走哪个模块 | 状态 |
 | --- | --- | --- |
-| 工程编译 / Qt 界面启动 | ui | ✅ 已验证（窗口标题 `Pdf-Toolkit — PDF/Word 转换与预览`，启动居中） |
-| 界面菜单化重构（六入口进菜单 + 可停靠文件面板 + 三个弹窗） | ui | ✅ 已验证（`pdfword_ui_smoke` **198 项断言全过**；`QWidget::grab()` 出的 27 张界面图逐个核对过布局） |
+| 工程编译 / Qt 界面启动 | ui | ✅ 已验证（窗口标题 `简牍Pdf — PDF/Word 转换与预览`，启动居中） |
+| 界面菜单化重构（六入口进菜单 + 可停靠文件面板 + 三个弹窗） | ui | ✅ 已验证（`jianpdf_ui_smoke` **198 项断言全过**；`QWidget::grab()` 出的 27 张界面图逐个核对过布局） |
 | 预览里直接改（右键 → 拖框 → 改字 / 加字 / 批注 / 超链接 / 换图） | core + CLI + C ABI + ui | ✅ 已验证（`iw8ben.pdf` 第 2 页框住 `instructions for` 改成 `SMOKE-REPLACED`：产物 `<原名>_已编辑.pdf`、`findText` 命中第 2 页、**第 9 页文本逐字未变**；再往第 3 页空白处拖框打 `加字冒烟 ABC 123`，中文能搜到；CLI `replace-at` / `add-text` 与 C ABI 同名函数各跑一遍） |
-| 启动居中 / 产品名 Pdf-Toolkit | ui | ✅ 已验证（实测窗口落在 (128,32)，与可用区中心一致；标题、CLI 首行、docx 元数据 creator 均为 Pdf-Toolkit） |
+| 启动居中 / 产品名 简牍Pdf | ui | ✅ 已验证（实测窗口落在 (128,32)，与可用区中心一致；标题、CLI 首行、docx 元数据 creator 均为 JianPdf） |
 | 书签 / 目录管理（读 / 新增 / 修改 / 删除 / 移动 / 导出） | core + CLI + C ABI + ui | ✅ 已验证（core 侧 `fz_load_outline` 拍平后页码统一用 `fz_page_number_from_location`（外链解析不到记 0，不再靠 `uri == nullptr` 判空）、写回用 outline iterator 删旧树再逐条插；`iw8ben.pdf` 读回 12 条含 3 层、写入 5 条含中文再读回层级与页码一致，pypdf 交叉核对 `/Outlines` 的 `/First`–`/Next` 链确实是真实 `/Dest`；CLI `outline` / `set-outline`、C ABI `pw_pdf_outline` / `pw_pdf_set_outline` 各跑一遍；UI 侧见上面冒烟断言） |
-| 视图状态持久化（文件列表 / 日志 / 书签面板显隐、停靠侧、日志高度、窗口几何） | ui / QSettings | ✅ 已验证（关窗写 `%APPDATA%\Pdf-Toolkit\Pdf-Toolkit.ini`，重开同一进程内造第二个窗口，隐藏的面板与靠右停靠都回来了） |
+| 视图状态持久化（文件列表 / 日志 / 书签面板显隐、停靠侧、日志高度、窗口几何） | ui / QSettings | ✅ 已验证（关窗写 `%APPDATA%\JianPdf\JianPdf.ini`，重开同一进程内造第二个窗口，隐藏的面板与靠右停靠都回来了） |
 | 预览就地编辑的连续操作（连改 12 次 / 拖框写回 12 轮 / 完整交互 6 轮，都不崩、不跳回首页） | ui / PdfViewWidget + MainWindow | ✅ 已验证（三件事：页顶改按 `pageHpt_` 累加算（不再读布局未生效的 `QLabel::geometry()`）、`reloadAfterInline` 带 `scrollValue` 还原滚动位置、橡皮筋 `QPointer` + `clearPages()` 清理 + 跨页重建；反向验证见 `docs/ARCHITECTURE.md`） |
 | 预览连续滚动（所有页竖排 + 懒渲染 + 滚动反推当前页） | ui / PdfViewWidget | ✅ 已验证（9 页与 63 页文档各跑一遍冒烟：页数对齐、滚到底当前页自动跳末页、只渲染视口 ±400px 内的页；63 页整轮 106 项断言 10s 跑完） |
 | DOCX 生成（OOXML + zip） | core / DocxWriter | ✅ 已验证（python-docx 能解析：段落样式、转义都对） |
-| 配置探测 / 能力报告 | core / Config | ✅ 已验证（`pdfword_cli.exe doctor` 三项都绿） |
+| 配置探测 / 能力报告 | core / Config | ✅ 已验证（`JianPdf-cli.exe doctor` 三项都绿） |
 | 任务队列与进度回调 | core / JobQueue | ✅ 已验证（UI 日志与进度条走这条通路） |
 | docx → pdf | core / OfficeRunner → LibreOffice | ✅ 已验证（82 页 docx → 82 页 PDF，隔离 profile + 超时杀进程树都生效） |
 | doc → docx 等互转 | 同上 | ✅ 同一条链路（LibreOffice `--convert-to`） |
@@ -747,7 +746,7 @@ pwsh -File packaging\build-installer.ps1
 | PDF 红敏脱敏 | core / MuPDF 后端 | ✅ 已验证（`tests/redact_test.cpp`：样本里手机号/邮箱/银行卡/护照号各 1 处，脱敏后 `pageText` 里这四串全部消失、普通文字保留；没命中时不生成输出文件。真实 9 页 IRS 表单跑一遍命中 1 处并正常出件。实现走 sanitize filter 递归删字形 + 追加黑块内容流——`pdf_redact_page` 在这版 MuPDF 上只画黑块、原文字仍留在内容流里，不可用于脱敏） |
 | OCR 文字识别（可检索 PDF + 纯文本） | core / Windows.Media.Ocr（C++/WinRT） | ✅ 已验证（图片型 PDF 单页 460 个词：字号/基线/横向缩放逐词算准，文字层用 `3 Tr` 于是**渲染像素 0 差异**；`text` 能从输出 PDF 里抽出“iw8ben.pdf”“添加文件”这些词，说明 Ctrl+F 与选中复制可用；3 页中文扫描件 1.2 s（约 0.4 s/页），识别出“数字图像处理 / 第一讲 / 绪论 / 提纲 / 基本概念” |
 | pdf → docx（文字重排，版式有损） | MuPDF + DocxWriter | ✅ 已验证（82 页 → 726 个非空段落，中文正常） |
-| C ABI 供 web 壳调用 | core / capi | ✅ 已验证（Python `ctypes` 加载 `pdfword.dll`：建 context、取能力报告、错误码与 last_error 都对；28 个页面/文档级/编辑批注/书签函数逐个调通（批注 `pw_pdf_annotate`、超链接 `pw_pdf_add_link`、查找 `pw_pdf_find_text`、替换 `pw_pdf_replace_text`、换图 `pw_pdf_replace_image`、表单 `pw_pdf_form_fields` / `pw_pdf_form_fill` / `pw_pdf_form_create`、书签 `pw_pdf_outline` / `pw_pdf_set_outline`、按矩形改字 `pw_pdf_replace_text_at` / `pw_pdf_add_text_at` 都在其中），图片水印 `pw_pdf_image_watermark`、带位置的 `pw_pdf_watermark_position`、`pw_pdf_ocr` / `pw_ocr_capability` 都在其中） |
+| C ABI 供 web 壳调用 | core / capi | ✅ 已验证（Python `ctypes` 加载 `JianPdf.dll`：建 context、取能力报告、错误码与 last_error 都对；28 个页面/文档级/编辑批注/书签函数逐个调通（批注 `pw_pdf_annotate`、超链接 `pw_pdf_add_link`、查找 `pw_pdf_find_text`、替换 `pw_pdf_replace_text`、换图 `pw_pdf_replace_image`、表单 `pw_pdf_form_fields` / `pw_pdf_form_fill` / `pw_pdf_form_create`、书签 `pw_pdf_outline` / `pw_pdf_set_outline`、按矩形改字 `pw_pdf_replace_text_at` / `pw_pdf_add_text_at` 都在其中），图片水印 `pw_pdf_image_watermark`、带位置的 `pw_pdf_watermark_position`、`pw_pdf_ocr` / `pw_ocr_capability` 都在其中） |
 
 已知限制（不是 bug，是当前实现的取舍）：
 
@@ -830,7 +829,7 @@ pwsh -File packaging\build-installer.ps1
   “删除 / 清空”只动列表不动磁盘（日志里明写），要删磁盘文件请自己在资源管理器里删；
   “重命名文件…”改的是真实文件名（可以连扩展名一起改，但不校验改后是否仍被支持），单文件、不批量。
 
-依赖接进来只改 `pdfword.ini`，不用重新编译：见 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)。
+依赖接进来只改 `JianPdf.ini`，不用重新编译：见 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)。
 
 ## CLI 快速验证
 
@@ -838,60 +837,60 @@ pwsh -File packaging\build-installer.ps1
 能力（info / render / merge / split / watermark）把路径换成 `build\mupdf\bin`，命令完全一样。
 
 ```powershell
-.\build\msvc-x64\bin\pdfword_cli.exe doctor
-.\build\msvc-x64\bin\pdfword_cli.exe convert .\a.docx .\a.pdf --to pdf
-.\build\msvc-x64\bin\pdfword_cli.exe info .\a.pdf
-.\build\msvc-x64\bin\pdfword_cli.exe text .\a.pdf 1
-.\build\msvc-x64\bin\pdfword_cli.exe render .\a.pdf 1 --zoom 2.0 --out page1.bmp
-.\build\msvc-x64\bin\pdfword_cli.exe merge out.pdf 1.pdf 2.pdf
-.\build\msvc-x64\bin\pdfword_cli.exe split big.pdf outdir 2
-.\build\msvc-x64\bin\pdfword_cli.exe split enc.pdf outdir 2 --password 888888   # 源文件加密时
-.\build\msvc-x64\bin\pdfword_cli.exe extract big.pdf picked.pdf "1-3,5,8-10"
-.\build\msvc-x64\bin\pdfword_cli.exe pages big.pdf reordered.pdf "3,1,2"
-.\build\msvc-x64\bin\pdfword_cli.exe delete big.pdf trimmed.pdf "2,4-6"
-.\build\msvc-x64\bin\pdfword_cli.exe rotate in.pdf out.pdf "1,3" 90
-.\build\msvc-x64\bin\pdfword_cli.exe crop in.pdf out.pdf "1" 20 20 20 20
-.\build\msvc-x64\bin\pdfword_cli.exe insert-blank in.pdf out.pdf 2 1
-.\build\msvc-x64\bin\pdfword_cli.exe insert-pdf in.pdf out.pdf 1 other.pdf "1-2"
-.\build\msvc-x64\bin\pdfword_cli.exe img2pdf album.pdf a.png b.jpg --a4
-.\build\msvc-x64\bin\pdfword_cli.exe meta in.pdf
-.\build\msvc-x64\bin\pdfword_cli.exe setmeta in.pdf out.pdf --title "合同" --author "张三"
-.\build\msvc-x64\bin\pdfword_cli.exe encrypt in.pdf enc.pdf 888888 owner --allow print,copy
-.\build\msvc-x64\bin\pdfword_cli.exe decrypt enc.pdf dec.pdf --password 888888
-.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 --name "张三"
-.\build\mupdf\bin\pdfword_cli.exe verify signed.pdf
-.\build\msvc-x64\bin\pdfword_cli.exe compress in.pdf small.pdf
-.\build\msvc-x64\bin\pdfword_cli.exe watermark in.pdf out.pdf "内部资料" 0.3
-.\build\msvc-x64\bin\pdfword_cli.exe watermark in.pdf out.pdf "内部资料" --opacity 0.3 --position tile-diagonal
-.\build\msvc-x64\bin\pdfword_cli.exe watermark in.pdf out.pdf "内部资料" --position center-diagonal
-.\build\msvc-x64\bin\pdfword_cli.exe imgwatermark in.pdf out.pdf logo.png --scale 0.3 --opacity 0.15
-.\build\msvc-x64\bin\pdfword_cli.exe imgwatermark in.pdf tiled.pdf logo.png --scale 0.2 --opacity 0.08 --tile
-.\build\msvc-x64\bin\pdfword_cli.exe ocr scan.pdf searchable.pdf extracted.txt --lang zh-Hans-CN
-.\build\msvc-x64\bin\pdfword_cli.exe ocr scan.pdf searchable.pdf -            # 只要可检索 PDF
-.\build\msvc-x64\bin\pdfword_cli.exe ocr scan.pdf - extracted.txt              # 只要纯文本
-.\build\msvc-x64\bin\pdfword_cli.exe info .\enc.pdf --password 888888
-.\build\msvc-x64\bin\pdfword_cli.exe convert .\enc.pdf .\enc.docx --to docx --password 888888
+.\build\msvc-x64\bin\JianPdf-cli.exe doctor
+.\build\msvc-x64\bin\JianPdf-cli.exe convert .\a.docx .\a.pdf --to pdf
+.\build\msvc-x64\bin\JianPdf-cli.exe info .\a.pdf
+.\build\msvc-x64\bin\JianPdf-cli.exe text .\a.pdf 1
+.\build\msvc-x64\bin\JianPdf-cli.exe render .\a.pdf 1 --zoom 2.0 --out page1.bmp
+.\build\msvc-x64\bin\JianPdf-cli.exe merge out.pdf 1.pdf 2.pdf
+.\build\msvc-x64\bin\JianPdf-cli.exe split big.pdf outdir 2
+.\build\msvc-x64\bin\JianPdf-cli.exe split enc.pdf outdir 2 --password 888888   # 源文件加密时
+.\build\msvc-x64\bin\JianPdf-cli.exe extract big.pdf picked.pdf "1-3,5,8-10"
+.\build\msvc-x64\bin\JianPdf-cli.exe pages big.pdf reordered.pdf "3,1,2"
+.\build\msvc-x64\bin\JianPdf-cli.exe delete big.pdf trimmed.pdf "2,4-6"
+.\build\msvc-x64\bin\JianPdf-cli.exe rotate in.pdf out.pdf "1,3" 90
+.\build\msvc-x64\bin\JianPdf-cli.exe crop in.pdf out.pdf "1" 20 20 20 20
+.\build\msvc-x64\bin\JianPdf-cli.exe insert-blank in.pdf out.pdf 2 1
+.\build\msvc-x64\bin\JianPdf-cli.exe insert-pdf in.pdf out.pdf 1 other.pdf "1-2"
+.\build\msvc-x64\bin\JianPdf-cli.exe img2pdf album.pdf a.png b.jpg --a4
+.\build\msvc-x64\bin\JianPdf-cli.exe meta in.pdf
+.\build\msvc-x64\bin\JianPdf-cli.exe setmeta in.pdf out.pdf --title "合同" --author "张三"
+.\build\msvc-x64\bin\JianPdf-cli.exe encrypt in.pdf enc.pdf 888888 owner --allow print,copy
+.\build\msvc-x64\bin\JianPdf-cli.exe decrypt enc.pdf dec.pdf --password 888888
+.\build\mupdf\bin\JianPdf-cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 --name "张三"
+.\build\mupdf\bin\JianPdf-cli.exe verify signed.pdf
+.\build\msvc-x64\bin\JianPdf-cli.exe compress in.pdf small.pdf
+.\build\msvc-x64\bin\JianPdf-cli.exe watermark in.pdf out.pdf "内部资料" 0.3
+.\build\msvc-x64\bin\JianPdf-cli.exe watermark in.pdf out.pdf "内部资料" --opacity 0.3 --position tile-diagonal
+.\build\msvc-x64\bin\JianPdf-cli.exe watermark in.pdf out.pdf "内部资料" --position center-diagonal
+.\build\msvc-x64\bin\JianPdf-cli.exe imgwatermark in.pdf out.pdf logo.png --scale 0.3 --opacity 0.15
+.\build\msvc-x64\bin\JianPdf-cli.exe imgwatermark in.pdf tiled.pdf logo.png --scale 0.2 --opacity 0.08 --tile
+.\build\msvc-x64\bin\JianPdf-cli.exe ocr scan.pdf searchable.pdf extracted.txt --lang zh-Hans-CN
+.\build\msvc-x64\bin\JianPdf-cli.exe ocr scan.pdf searchable.pdf -            # 只要可检索 PDF
+.\build\msvc-x64\bin\JianPdf-cli.exe ocr scan.pdf - extracted.txt              # 只要纯文本
+.\build\msvc-x64\bin\JianPdf-cli.exe info .\enc.pdf --password 888888
+.\build\msvc-x64\bin\JianPdf-cli.exe convert .\enc.pdf .\enc.docx --to docx --password 888888
 
 # 编辑与批注（坐标是页面显示空间 pt：左上原点、y 向下；页码一律 1 基）
-.\build\mupdf\bin\pdfword_cli.exe annotate in.pdf out.pdf highlight 9 "386,56,410,75"
-.\build\mupdf\bin\pdfword_cli.exe annotate in.pdf out.pdf freetext 9 "40,40,240,90" --text "这里要签字"
-.\build\mupdf\bin\pdfword_cli.exe annotate in.pdf out.pdf ink 9 "40,200,300,260" --ink "40,200;80,230;120,210;160,250"
-.\build\mupdf\bin\pdfword_cli.exe link in.pdf out.pdf 9 "380,40,560,60" https://example.com
-.\build\mupdf\bin\pdfword_cli.exe link in.pdf out.pdf 9 "380,40,560,60" 第3页
-.\build\mupdf\bin\pdfword_cli.exe find in.pdf book --page 9
-.\build\mupdf\bin\pdfword_cli.exe replace in.pdf out.pdf book BOOK --color "#C00000"
-.\build\mupdf\bin\pdfword_cli.exe replace in.pdf out.pdf book "" --delete-only
-.\build\mupdf\bin\pdfword_cli.exe replace-image in.pdf out.pdf 9 "380,40,560,120" logo.png
-.\build\mupdf\bin\pdfword_cli.exe form-fields form.pdf
-.\build\mupdf\bin\pdfword_cli.exe form-fill form.pdf filled.pdf customer=张三 agree=on city=上海
-.\build\mupdf\bin\pdfword_cli.exe form-create in.pdf form.pdf "customer:text:1:80,80,300,110" "agree:checkbox:1:80,130,100,150" "city:choice:1:80,180,300,210:上海|北京|广州"
+.\build\mupdf\bin\JianPdf-cli.exe annotate in.pdf out.pdf highlight 9 "386,56,410,75"
+.\build\mupdf\bin\JianPdf-cli.exe annotate in.pdf out.pdf freetext 9 "40,40,240,90" --text "这里要签字"
+.\build\mupdf\bin\JianPdf-cli.exe annotate in.pdf out.pdf ink 9 "40,200,300,260" --ink "40,200;80,230;120,210;160,250"
+.\build\mupdf\bin\JianPdf-cli.exe link in.pdf out.pdf 9 "380,40,560,60" https://example.com
+.\build\mupdf\bin\JianPdf-cli.exe link in.pdf out.pdf 9 "380,40,560,60" 第3页
+.\build\mupdf\bin\JianPdf-cli.exe find in.pdf book --page 9
+.\build\mupdf\bin\JianPdf-cli.exe replace in.pdf out.pdf book BOOK --color "#C00000"
+.\build\mupdf\bin\JianPdf-cli.exe replace in.pdf out.pdf book "" --delete-only
+.\build\mupdf\bin\JianPdf-cli.exe replace-image in.pdf out.pdf 9 "380,40,560,120" logo.png
+.\build\mupdf\bin\JianPdf-cli.exe form-fields form.pdf
+.\build\mupdf\bin\JianPdf-cli.exe form-fill form.pdf filled.pdf customer=张三 agree=on city=上海
+.\build\mupdf\bin\JianPdf-cli.exe form-create in.pdf form.pdf "customer:text:1:80,80,300,110" "agree:checkbox:1:80,130,100,150" "city:choice:1:80,180,300,210:上海|北京|广州"
 
 # 书签 / 目录（level 从 0 起，page 是 1 基；page 写 0 表示“没有跳转目标”的分组标题）
-.\build\mupdf\bin\pdfword_cli.exe outline in.pdf
-.\build\mupdf\bin\pdfword_cli.exe outline in.pdf --txt ol.txt
-.\build\mupdf\bin\pdfword_cli.exe set-outline in.pdf out.pdf "0:1:封面" "0:2:第一节" "1:3:小节 A" "0:6:第二节"
-.\build\mupdf\bin\pdfword_cli.exe set-outline in.pdf empty.pdf --from ol.txt     # 读文件里的层级/页码/标题
-.\build\mupdf\bin\pdfword_cli.exe set-outline in.pdf empty.pdf                    # 不给条目 = 清空目录
+.\build\mupdf\bin\JianPdf-cli.exe outline in.pdf
+.\build\mupdf\bin\JianPdf-cli.exe outline in.pdf --txt ol.txt
+.\build\mupdf\bin\JianPdf-cli.exe set-outline in.pdf out.pdf "0:1:封面" "0:2:第一节" "1:3:小节 A" "0:6:第二节"
+.\build\mupdf\bin\JianPdf-cli.exe set-outline in.pdf empty.pdf --from ol.txt     # 读文件里的层级/页码/标题
+.\build\mupdf\bin\JianPdf-cli.exe set-outline in.pdf empty.pdf                    # 不给条目 = 清空目录
 ```
 
 `--password` 对所有命令通用（info / text / render / convert 都认）；加密文档不开密码会报
@@ -914,8 +913,8 @@ pwsh -File packaging\build-installer.ps1
 ## 许可与 MuPDF 约束（发布前必读）
 
 **本仓库自己的代码是 MIT**（见 [LICENSE](LICENSE)，Copyright (c) 2026 wangtc）。
-但**构建出来的二进制不止包含本仓库的代码**——一旦打开 `PDFWORD_WITH_MUPDF=ON`，
-`libmupdf` 会被静态链接进 `pdftoolkit.exe` / `pdfword_cli.exe` / `pdfword.dll`，
+但**构建出来的二进制不止包含本仓库的代码**——一旦打开 `JIANPDF_WITH_MUPDF=ON`，
+`libmupdf` 会被静态链接进 `JianPdf.exe` / `JianPdf-cli.exe` / `JianPdf.dll`，
 那几个文件的授权就由 MuPDF 说了算。
 
 ### 依赖的授权一览
@@ -935,8 +934,8 @@ MuPDF 由 Artifex Software 开发，官方双授权（<https://mupdf.com/> 的 �
 
 #### 路径 A：按 AGPL-3.0 用（免费，但要开源整包）
 
-AGPL 管的是**整个软件**，不是“只有那个库”。把 MuPDF 链进 `pdftoolkit.exe`，
-就得把 `pdftoolkit.exe` 这个作品整体的源码给出去。具体要求：
+AGPL 管的是**整个软件**，不是“只有那个库”。把 MuPDF 链进 `JianPdf.exe`，
+就得把 `JianPdf.exe` 这个作品整体的源码给出去。具体要求：
 
 - **分发即给源码**：任何人拿到你的 exe/dll，你都要能提供**完整对应源码**
   （本仓库的全部源码 + 你对 MuPDF 的任何修改 + 构建脚本），且不能对源码额外收费
@@ -969,7 +968,7 @@ AGPL 管的是**整个软件**，不是“只有那个库”。把 MuPDF 链进 
 ```powershell
 cmake -S . -B build/msvc-x64 -G "Visual Studio 17 2022" -A x64 `
       -DCMAKE_PREFIX_PATH=D:/Qt/6.12.0/msvc2022_64 `
-      -DPDFWORD_WITH_MUPDF=OFF
+      -DJIANPDF_WITH_MUPDF=OFF
 ```
 
 这样编出来的产物里没有 MuPDF，可以按 MIT 分发；代价是 PDF 预览 / 文本 / 合并 / 拆分 /
@@ -985,7 +984,7 @@ cmake -S . -B build/msvc-x64 -G "Visual Studio 17 2022" -A x64 `
 3. **“我在内网用，不对外”** —— 纯自用（不把软件给任何别人、也不对外提供服务）没问题；
    一旦交付给客户、装到别人的机器上、或者放到公网给外部用户点，就触发上面的义务。
 4. **别用 MuPDF / Artifex 的商标**：`MuPDF`、`Artifex` 及其 logo 是注册商标，
-   产品名、宣传页、图标里别借用（本工程叫 `Pdf-Toolkit`，与 Artifex 无隶属关系）。
+   产品名、宣传页、图标里别借用（本工程叫 `简牍Pdf`，与 Artifex 无隶属关系）。
 
 ### 免责
 

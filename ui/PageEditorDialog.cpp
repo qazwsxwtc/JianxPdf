@@ -24,7 +24,7 @@
 #include <QVBoxLayout>
 
 #include "DialogCommon.h"
-#include "pdfword/page_selection.hpp"
+#include "jianpdf/page_selection.hpp"
 
 namespace fs = std::filesystem;
 

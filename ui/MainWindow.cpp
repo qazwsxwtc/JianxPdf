@@ -73,8 +73,8 @@
 #include "SignImageDialog.h"
 #include "SplitDialog.h"
 #include "WatermarkDialog.h"
-#include "pdfword/page_selection.hpp"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/page_selection.hpp"
+#include "jianpdf/path_util.hpp"
 
 namespace {
 
@@ -85,11 +85,11 @@ QString fileExt(const QString& path) {
 }
 
 // 视图状态（面板显隐、停靠侧、日志高度、窗口几何）和更新提示偏好（是否自动检查、
-// 忽略过哪个版本）都存在这个 INI 里，位置 %APPDATA%\Pdf-Toolkit\Pdf-Toolkit.ini；
+// 忽略过哪个版本）都存在这个 INI 里，位置 %APPDATA%\JianPdf\JianPdf.ini；
 // 删掉这个文件就等于恢复默认（默认布局 + 启动自动检查更新）。
 QSettings viewSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("Pdf-Toolkit"),
-                     QStringLiteral("Pdf-Toolkit"));
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("JianPdf"),
+                     QStringLiteral("JianPdf"));
 }
 
 // ---- 更新提示的持久化（和视图状态同一个 INI）----
@@ -241,7 +241,7 @@ QString inlineActionName(int action) {
 MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr<pw::JobQueue> jobs,
                        QWidget* parent)
     : QMainWindow(parent), converter_(std::move(converter)), jobs_(std::move(jobs)) {
-    setWindowTitle(TR("Pdf-Toolkit — PDF/Word 转换与预览"));
+    setWindowTitle(TR("简牍Pdf — PDF/Word 转换与预览"));
     setWindowIcon(appIcon());
     // 允许把文件从资源管理器拖到窗口任意位置
     setAcceptDrops(true);
@@ -1404,9 +1404,9 @@ void MainWindow::createMenus() {
         }
     });
     helpMenu->addSeparator();
-    helpMenu->addAction(TR("关于 Pdf-Toolkit…"), this, &MainWindow::showAboutDialog);
+    helpMenu->addAction(TR("关于 简牍Pdf…"), this, &MainWindow::showAboutDialog);
 
-    // ---- 语言：默认跟随系统，也可以手动钉成中文 / English（选择写进 pdfword.ini）----
+    // ---- 语言：默认跟随系统，也可以手动钉成中文 / English（选择写进 JianPdf.ini）----
     auto* langMenu = menuBar()->addMenu(TR("语言(&L)"));
     auto* langGroup = new QActionGroup(this);
     langGroup->setExclusive(true);
@@ -1485,11 +1485,11 @@ void MainWindow::showAboutDialog() {
     const QString version = UpdateChecker::currentVersion();
 
     QMessageBox box(this);
-    box.setWindowTitle(TR("关于 Pdf-Toolkit"));
+    box.setWindowTitle(TR("关于 简牍Pdf"));
     box.setTextFormat(Qt::RichText);
     box.setIcon(QMessageBox::NoIcon);
     if (!windowIcon().isNull()) box.setIconPixmap(windowIcon().pixmap(72, 72));
-    box.setText(QStringLiteral("<h3>Pdf-Toolkit</h3>")
+    box.setText(TR("<h3>简牍Pdf</h3>")
                 + TR("<p>PDF / Word 转换与预览编辑工具。界面是 Qt 6 Widgets，能力全部落在独立的 core 模块里")
                 + TR("（C++17 + MuPDF 直接读写 PDF，docx / doc 转换走 LibreOffice 子进程），")
                 + TR("所以同一套功能桌面界面、命令行、C ABI（web 壳）都能用。</p>")
@@ -1568,7 +1568,7 @@ void MainWindow::downloadLibreOffice() {
                 box.setWindowTitle(TR("LibreOffice 下载完成"));
                 box.setText(TR("LibreOffice %1 安装程序已下载完成。").arg(version));
                 box.setInformativeText(
-                    TR("文件：%1\n\n现在安装吗？安装完成后请重启 Pdf-Toolkit，才能识别到 LibreOffice。")
+                    TR("文件：%1\n\n现在安装吗？安装完成后请重启 简牍Pdf，才能识别到 LibreOffice。")
                         .arg(path));
                 auto* installBtn = box.addButton(TR("立即安装"), QMessageBox::AcceptRole);
                 box.addButton(TR("稍后"), QMessageBox::RejectRole);

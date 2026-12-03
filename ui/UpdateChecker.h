@@ -31,9 +31,9 @@ public:
 
     explicit UpdateChecker(QObject* parent = nullptr);
 
-    // 当前程序版本（来自 CMake 的 project(VERSION)，见 PDFWORD_APP_VERSION）
+    // 当前程序版本（来自 CMake 的 project(VERSION)，见 JIANPDF_APP_VERSION）
     static QString currentVersion();
-    // 当前构建是不是按 prerelease 发的（CMake 的 PDFWORD_PRERELEASE，发正式版时关掉）
+    // 当前构建是不是按 prerelease 发的（CMake 的 JIANPDF_PRERELEASE，发正式版时关掉）
     static bool currentIsPrerelease();
     // 去掉空白与开头的 v/V，得到可比较的版本串
     static QString normalizeVersion(const QString& text);

@@ -26,7 +26,7 @@
 #include <QWheelEvent>
 #include <QtGlobal>
 #include <vector>
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 namespace {
 // 固定缩放档位：8% 到 800%，每次移动一档，比纯乘 1.25 更容易回到整值
@@ -106,7 +106,7 @@ PdfViewWidget::PdfViewWidget(std::shared_ptr<pw::IPdfBackend> backend, QWidget* 
 
     showHint(backend_ && backend_->available()
                  ? TR("打开一个 PDF 开始预览")
-                 : TR("PDF 后端不可用：%1\n\n构建时启用 -DPDFWORD_WITH_MUPDF=ON 并指定 MuPDF SDK 路径。")
+                 : TR("PDF 后端不可用：%1\n\n构建时启用 -DJIANPDF_WITH_MUPDF=ON 并指定 MuPDF SDK 路径。")
                        .arg(backend_ ? QString::fromStdString(backend_->unavailableReason())
                                      : TR("backend 为空")));
 

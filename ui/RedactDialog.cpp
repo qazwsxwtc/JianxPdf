@@ -19,7 +19,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "DialogCommon.h"
-#include "pdfword/path_util.hpp"
+#include "jianpdf/path_util.hpp"
 
 RedactDialog::RedactDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& source,
                            QWidget* parent)
