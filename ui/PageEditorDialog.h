@@ -40,6 +40,7 @@ private slots:
     void applyCrop();
     void insertBlank();
     void insertOtherPdf();
+    void mergeSelected();
     void saveAs();
 
 private:
@@ -49,6 +50,8 @@ private:
     void refreshSummary();
     QString describe(const pw::PageRef& ref, int index) const;
     QString suggestOutput() const;
+    QString suggestMergedOutput() const;
+    void assembleTo(const std::vector<pw::PageRef>& refs, const QString& out, bool forMerge);
     void setBusy(bool busy);
 
     std::shared_ptr<pw::IPdfBackend> backend_;
@@ -68,6 +71,7 @@ private:
     QLineEdit* rotateCustom_ = nullptr;
     QProgressBar* progress_ = nullptr;
     QLabel* status_ = nullptr;
+    QPushButton* mergeBtn_ = nullptr;
     QPushButton* saveBtn_ = nullptr;
     bool busy_ = false;
 };

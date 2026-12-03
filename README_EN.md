@@ -441,7 +441,7 @@ selects it first):
 | `Merge PDFs…` | Opens a **standalone merge window**: list order is the concatenation order (Add PDFs… / Remove selected / Move up / Move down), output path + browse; at least 2 files are enforced before OK; the default name is `<first>_等N个_合并.pdf` |
 | `Split PDF…` | Pick the source PDF → pages per file → output directory, named `filename_p1-3.pdf` |
 | `Extract pages…` | Opens the **extract window**: source PDF drop-down (any PDF in the list, or browse for a new one) + page range (`1-3,5`, full-width commas accepted) + an "All pages" button; it shows "N pages total, M will be extracted (1-3,9)" live and validates out-of-range input as you type |
-| `Page editor…` | Delete / move up, down, to top, to bottom / rotate / crop / insert blank page / insert pages from another PDF, then `Save as…` |
+| `Page editor…` | Delete / move up, down, to top, to bottom / rotate / crop / insert blank page / insert pages from another PDF, then `Save as…`; with several pages selected, `Merge selected pages…` writes just those pages, in their current order, to a separate new PDF (`_merged.pdf` by default, the editing list stays as is) |
 | `Metadata…` | Standalone window: title / author / subject / keywords; "Read current" fills in the existing values, "Write and save as…" produces `_元数据.pdf` |
 | `Encrypt / Decrypt…` | Standalone window: AES-128 encryption (open password + owner password + four permission bits for print/copy/modify/annotate); decryption reads the "open password" field and saves `_解密.pdf` |
 | `Digital signature…` | Standalone window: `.pfx/.p12` certificate + password → "Read certificate" shows subject / issuer / serial / validity; signer name, reason, location, contact; page + one of four corners (or an invisible signature); optional certifying signature (`/Perms /DocMDP`); output defaults to `_已签名.pdf`; "Verify signatures" lists every signature with digest / trust / coverage verdicts |
@@ -619,6 +619,11 @@ selected PDF in the list → a drop-down when several → a log message when the
 The "output page order" list in `Page editor…` is the final page sequence: deleting a page removes a
 row, reordering moves rows, rotating/cropping marks that row; files are only written when you save.
 `Esc` or `Close` leaves the source untouched.
+
+Ctrl-click a few rows in that list and click `Merge selected pages…` to assemble just those rows, in
+their current order (rotation/crop marks included), into a separate new PDF; at least two rows are
+required. It is a side export only — the editing list and the source file stay untouched, and
+`Save as…` is still what writes the whole list.
 
 ### Print (print preview + printer capabilities)
 

@@ -589,6 +589,28 @@ int main(int argc, char** argv) {
         signImageDlg =
             std::make_unique<SignImageDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
         check(editor != nullptr, TR("页面编辑器构造成功"));
+        // 「合并选中页」：选不够两页时只弹提示，不该直接弹保存对话框
+        if (editor != nullptr) {
+            auto* mergeBtn = editor->findChild<QPushButton*>(QStringLiteral("pageEditorMergeButton"));
+            check(mergeBtn != nullptr && mergeBtn->text().contains(TR("合并选中页…")),
+                  TR("页面编辑器有「合并选中页」按钮"));
+            auto* pageList = editor->findChild<QListWidget*>();
+            check(pageList != nullptr && pageList->count() > 0, TR("页面编辑器的页列表有页"));
+            QString boxTitle;
+            QString boxText;
+            QTimer::singleShot(0, [&] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    boxTitle = box->windowTitle();
+                    boxText = box->text();
+                    box->accept();
+                }
+            });
+            if (pageList != nullptr) pageList->clearSelection();
+            if (mergeBtn != nullptr) mergeBtn->click();
+            check(boxTitle == TR("未选中足够页面") &&
+                      boxText.contains(TR("合并至少需要 2 页：先在左边列表里按住 Ctrl 选中几页，再点「合并选中页」。")),
+                  TR("没选够两页时点「合并选中页」只弹提示"));
+        }
         // PDF 工具菜单下的每个窗口都要有进度条，避免以后新加窗口漏掉
         struct ProgCase { QWidget* dlg; const char* name; const char* label; };
         const ProgCase progCases[] = {

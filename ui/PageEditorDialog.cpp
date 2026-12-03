@@ -166,11 +166,17 @@ PageEditorDialog::PageEditorDialog(std::shared_ptr<pw::IPdfBackend> backend, con
     right->addWidget(status_);
 
     auto* closeBtn = new QPushButton(TR("关闭"), this);
+    // 合并选中页：只把列表里选中的那几页按当前顺序写成一份新 PDF，
+    // 当前编辑列表一页都不动（要改这份列表还是走「另存为…」）。
+    mergeBtn_ = new QPushButton(TR("合并选中页…"), this);
+    mergeBtn_->setObjectName(QStringLiteral("pageEditorMergeButton"));
+    mergeBtn_->setToolTip(TR("把选中的页按当前顺序合并成一个新的 PDF（不影响当前编辑列表）"));
     saveBtn_ = new QPushButton(TR("另存为…"), this);
     saveBtn_->setObjectName(QStringLiteral("pageEditorSaveButton"));
     saveBtn_->setDefault(true);
     auto* bottomRow = new QHBoxLayout();
     bottomRow->addWidget(closeBtn);
+    bottomRow->addWidget(mergeBtn_);
     bottomRow->addWidget(saveBtn_);
     right->addLayout(bottomRow);
     root->addLayout(right);
@@ -191,6 +197,7 @@ PageEditorDialog::PageEditorDialog(std::shared_ptr<pw::IPdfBackend> backend, con
     });
     connect(blankBtn, &QPushButton::clicked, this, &PageEditorDialog::insertBlank);
     connect(insertPdfBtn, &QPushButton::clicked, this, &PageEditorDialog::insertOtherPdf);
+    connect(mergeBtn_, &QPushButton::clicked, this, &PageEditorDialog::mergeSelected);
     connect(saveBtn_, &QPushButton::clicked, this, &PageEditorDialog::saveAs);
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::reject);
 
@@ -398,10 +405,81 @@ QString PageEditorDialog::suggestOutput() const {
     return fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + TR("_编辑.pdf");
 }
 
+QString PageEditorDialog::suggestMergedOutput() const {
+    const QFileInfo fi(source_);
+    return fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + TR("_合并.pdf");
+}
+
 void PageEditorDialog::setBusy(bool busy) {
     busy_ = busy;
     list_->setEnabled(!busy);
+    mergeBtn_->setEnabled(!busy);
     saveBtn_->setEnabled(!busy);
+}
+
+// 把 refs 这张表装配成一份新 PDF。forMerge 只是把提示/日志的措辞分开，
+// 并且合并是"顺手导出一份"，写完不关窗口，用户接着编辑。
+void PageEditorDialog::assembleTo(const std::vector<pw::PageRef>& refs, const QString& out,
+                                  bool forMerge) {
+    if (busy_ || refs.empty()) return;
+
+    auto backend = backend_;
+    const auto outPath = fs::path(out.toUtf8().toStdString());
+    const std::string pwd = password_.toStdString();
+    const int count = static_cast<int>(refs.size());
+
+    setBusy(true);
+    runWithProgress(
+        this, progress_, status_,
+        forMerge ? TR("合并选中页中…") : TR("页面重组中…"),
+        [backend, refs, outPath, pwd] { return backend->assemble(refs, outPath, pwd); },
+        [this, out, count, forMerge](const pw::Status& st) {
+            setBusy(false);
+            if (!st.ok()) {
+                status_->setText(resultSummaryHtml(0, 1, 0));
+                const QString why = QString::fromStdString(st.toString());
+                QMessageBox::warning(this, forMerge ? TR("合并失败") : TR("保存失败"), why);
+                emit logMessage(
+                    (forMerge ? TR("合并选中页失败: ") : TR("页面编辑失败: ")) + why);
+                return;
+            }
+            status_->setText(resultSummaryHtml(1, 0, 0));
+            emit logMessage((forMerge ? TR("合并选中页完成：%1 页 -> %2")
+                                      : TR("页面编辑完成：%1 页 -> %2"))
+                                .arg(count)
+                                .arg(out));
+            if (!forMerge) accept();
+        });
+}
+
+void PageEditorDialog::mergeSelected() {
+    if (busy_) return;
+
+    const auto rows = selectedRows();
+    if (rows.size() < 2) {
+        QMessageBox::information(this, TR("未选中足够页面"),
+                                 TR("合并至少需要 2 页：先在左边列表里按住 Ctrl 选中几页，再点「合并选中页」。"));
+        return;
+    }
+
+    std::vector<pw::PageRef> picked;
+    picked.reserve(rows.size());
+    for (int row : rows) picked.push_back(pages_[static_cast<std::size_t>(row)]);
+
+    QString out = QFileDialog::getSaveFileName(this, TR("合并选中页 — 另存为新 PDF"),
+                                               suggestMergedOutput(), QStringLiteral("PDF (*.pdf)"));
+    if (out.isEmpty()) return;
+    if (!out.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)) out += QStringLiteral(".pdf");
+
+    // 源文件正被后端读着，写回去等于把源文件抹掉
+    if (QFileInfo(out).absoluteFilePath().compare(QFileInfo(source_).absoluteFilePath(),
+                                                  Qt::CaseInsensitive) == 0) {
+        QMessageBox::warning(this, TR("不能覆盖源文件"),
+                             TR("合并结果不能写回正在编辑的源文件，请换个文件名。"));
+        return;
+    }
+
+    assembleTo(picked, out, true);
 }
 
 void PageEditorDialog::saveAs() {
@@ -414,26 +492,5 @@ void PageEditorDialog::saveAs() {
                                                      suggestOutput(), QStringLiteral("PDF (*.pdf)"));
     if (out.isEmpty()) return;
 
-    auto backend = backend_;
-    const std::vector<pw::PageRef> pages = pages_;
-    const auto outPath = fs::path(out.toUtf8().toStdString());
-    const std::string pwd = password_.toStdString();
-    const int count = static_cast<int>(pages.size());
-
-    setBusy(true);
-    runWithProgress(
-        this, progress_, status_, TR("页面重组中…"),
-        [backend, pages, outPath, pwd] { return backend->assemble(pages, outPath, pwd); },
-        [this, out, count](const pw::Status& st) {
-            setBusy(false);
-            if (!st.ok()) {
-                status_->setText(resultSummaryHtml(0, 1, 0));
-                QMessageBox::warning(this, TR("保存失败"), QString::fromStdString(st.toString()));
-                emit logMessage(TR("页面编辑失败: ") + QString::fromStdString(st.toString()));
-                return;
-            }
-            status_->setText(resultSummaryHtml(1, 0, 0));
-            emit logMessage(TR("页面编辑完成：%1 页 -> %2").arg(count).arg(out));
-            accept();
-        });
+    assembleTo(pages_, out, false);
 }
