@@ -39,8 +39,8 @@ public:
     static QString normalizeVersion(const QString& text);
     // candidate 是否比 current 新（数字段逐段比，正式版 > 同号预发布版）
     static bool isNewer(const QString& candidate, const QString& current);
-    // 这个 release 值不值得让当前版本升级（比 isNewer 多认两种情况：
-    // 预发布版用户等到了同号的正式版要提示；稳定版用户不收预发布版）
+    // 这个 release 值不值得让当前版本升级（比 isNewer 多认一种情况：
+    // 预发布版用户等到了同号的正式版要提示）。预发布版一律标注后提示，不按通道过滤。
     static bool isUpgrade(const Release& release, const QString& currentVersion);
 
     // interactive=false：启动时的静默检查，只有真发现新版本才发信号，其它情况一声不吭。

@@ -140,6 +140,10 @@ UpdateChecker::UpdateChecker(QObject* parent)
     : QObject(parent), net_(new QNetworkAccessManager(this)) {}
 
 QString UpdateChecker::currentVersion() {
+    // 排障 / 联调用：JIANXPDF_VERSION_OVERRIDE=0.0.1 把"当前版本"压旧，
+    // 用来验证"发现新版本 → 提示更新"这条链路。正常使用不设这个变量。
+    const QString override = qEnvironmentVariable("JIANXPDF_VERSION_OVERRIDE").trimmed();
+    if (!override.isEmpty()) return normalizeVersion(override);
 #ifdef JIANXPDF_APP_VERSION
     return QStringLiteral(JIANXPDF_APP_VERSION);
 #else
@@ -172,10 +176,9 @@ bool UpdateChecker::isUpgrade(const Release& release, const QString& currentVers
     const VersionKey candidate = parseVersion(release.version);
     if (!candidate.ok) return false;
 
-    // 稳定版构建只收正式版：预发布版再新也不推。现在整批都是 prerelease，
-    // 所以在发正式版之前，稳定通道（JIANXPDF_PRERELEASE=OFF）不会提示任何东西。
-    if (release.prerelease && !currentIsPrerelease()) return false;
-
+    // 只要比当前版本新就提示——预发布版也算。仓库现在整批发的是 prerelease，
+    // 若稳定通道把预发布版一律挡掉，就永远不会有任何提示。
+    // 界面上会把预发布版单独标注出来，用户仍可以「忽略此版本」。
     const int c = compareVersions(candidate, parseVersion(currentVersionText));
     if (c > 0) return true;
     // 同号的正式版：预发布版用户该切过去（版本号没变，但正式版才算定稿）
@@ -267,16 +270,11 @@ void UpdateChecker::handleReply(QNetworkReply* reply, bool interactive,
 
     Release best;
     bool found = false;
-    bool skippedPrerelease = false;
     if (doc.isArray()) {
         const QJsonArray releases = doc.array();
         for (const QJsonValue& value : releases) {
             Release candidate;
             if (!fillRelease(value.toObject(), &candidate)) continue;
-            if (candidate.prerelease && !currentIsPrerelease()) {
-                skippedPrerelease = true;
-                continue;
-            }
             if (!found || betterRelease(candidate, best)) {
                 best = candidate;
                 found = true;
@@ -284,21 +282,13 @@ void UpdateChecker::handleReply(QNetworkReply* reply, bool interactive,
         }
     } else {
         Release single;
-        if (fillRelease(doc.object(), &single) &&
-            !(single.prerelease && !currentIsPrerelease())) {
+        if (fillRelease(doc.object(), &single)) {
             best = single;
             found = true;
-        } else if (single.prerelease) {
-            skippedPrerelease = true;
         }
     }
 
     if (!found) {
-        // 列表里只有预发布版（稳定通道全部跳过了）：不折腾 latest，直接把话说清楚
-        if (skippedPrerelease) {
-            emit failed(TR("目前只发布了预发布版，正式版发布后会提示"));
-            return;
-        }
         tryLatestOrFail(TR("仓库里还没有可用的发布版本"));
         return;
     }

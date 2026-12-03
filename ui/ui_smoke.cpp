@@ -274,6 +274,19 @@ int main(int argc, char** argv) {
               TR("预发布版构建：同号正式版出现时提示切换"));
         check(!UpdateChecker::isUpgrade(pre, QStringLiteral("0.0.3")),
               TR("预发布版构建：同号预发布版不重复提示"));
+    } else {
+        // 稳定版构建也要收到更新的预发布版：仓库现在整批发的是 prerelease，
+        // 一律挡掉就等于永远不提示。界面上会标注「预发布版」。
+        UpdateChecker::Release newerPre;
+        newerPre.version = QStringLiteral("0.0.4");
+        newerPre.prerelease = true;
+        check(UpdateChecker::isUpgrade(newerPre, QStringLiteral("0.0.3")),
+              TR("稳定版构建：更新的预发布版同样提示（界面标注预发布版）"));
+        UpdateChecker::Release samePre;
+        samePre.version = QStringLiteral("0.0.3");
+        samePre.prerelease = true;
+        check(!UpdateChecker::isUpgrade(samePre, QStringLiteral("0.0.3")),
+              TR("稳定版构建：同号预发布版不提示"));
     }
 
     // LibreOffice 下载：版本目录页解析取最大版本，安装包 URL 按官方命名规则拼
