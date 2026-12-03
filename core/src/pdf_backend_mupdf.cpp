@@ -4151,9 +4151,12 @@ Status writeRedacted(fz_context* ctx, const fs::path& input, const fs::path& out
 //   1. 按 keepAspect 在显示空间里算出图片实际占的矩形（等比 = contain 到选框并居中）；
 //   2. 需要旋转就把这个矩形的左上 / 右上 / 左下三个角绕**选框中心**转
 //      （显示空间 y 向下，正角度就是视觉上的顺时针）；
-//   3. 三个角乘 inv(pageCtm) 换成页面用户空间，直接组成 cm 的 a b c d e f。
+//   3. 三个角乘 inv(pageCtm) 换成页面用户空间，组成 cm 的 a b c d e f。
 //      图片 XObject 的坐标范围就是单位正方形，所以带 /Rotate 90/180 的页面、
 //      CropBox 不从 (0,0) 开始的页面都不用特殊处理。
+//      注意图片空间的原点在**左下角**（v=0 是图片最后一行、v=1 是首行），
+//      所以 cm 的原点必须落在选框的左下角，c/d 由底边指向顶边；
+//      原点放在左上角会让整个签名上下镜像（笔画看着像"倒过来"）。
 // 只往 /Contents 末尾追加一段 "q … cm /Name Do Q"（前面再垫一个 q、后面收一个 Q，
 // 防止原内容里没闭合的 q 把我们的 CTM 带歪），原有内容一个字节都不改。
 Status writeImageStamp(fz_context* ctx, const fs::path& input, const fs::path& output,
@@ -4229,8 +4232,13 @@ Status writeImageStamp(fz_context* ctx, const fs::path& input, const fs::path& o
         const fz_point ul = fz_transform_point(dispUL, t.inv);
         const fz_point ur = fz_transform_point(dispUR, t.inv);
         const fz_point ll = fz_transform_point(dispLL, t.inv);
-        const fz_matrix place = fz_make_matrix(ur.x - ul.x, ur.y - ul.y, ll.x - ul.x, ll.y - ul.y, ul.x,
-                                               ul.y);
+        // 第四角（右下）由平行四边形推出：lr = ur + ll - ul
+        fz_point lr{};
+        lr.x = ur.x + ll.x - ul.x;
+        lr.y = ur.y + ll.y - ul.y;
+        // 图片空间原点在左下角：e f 取 ll，a b 沿底边（ll→lr），c d 沿左边（ll→ul）
+        const fz_matrix place = fz_make_matrix(lr.x - ll.x, lr.y - ll.y, ul.x - ll.x, ul.y - ll.y, ll.x,
+                                               ll.y);
 
         pdf_obj* imgRef = pdf_add_image(ctx, doc, image);
         pdf_obj* pres = pdf_dict_get(ctx, pageobj, PDF_NAME(Resources));

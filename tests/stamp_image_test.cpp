@@ -1,6 +1,7 @@
 // 手写签名（图片盖章）的端到端测试：
 //   造一张空白 A4 → 用后端把一张红色小图贴到指定选区 → 渲染回来逐像素检查。
-// 覆盖 4 条最容易出错的路：等比落位、拉伸铺满、旋转 90°、半透明。
+// 覆盖最容易出错的路：等比落位、拉伸铺满、旋转 90°、半透明、/Rotate 页面、
+// 图片方向（四象限彩图贴上后不许上下/左右镜像——手写签名“倒过来”就是这条翻的）。
 // 只在启用 MuPDF 的构建里编（见 tests/CMakeLists.txt）。
 
 #include <cmath>
@@ -50,6 +51,41 @@ bool makeRedPng(fz_context* ctx, const fs::path& path, int w, int h) {
     return ok;
 }
 
+// 现场写一张四象限彩色 PNG（左上红、右上绿、左下蓝、右下黄）。
+// 纯色图看不出方向，这张图用来抓“签名上下/左右镜像”这类错误。
+bool makeQuadPng(fz_context* ctx, const fs::path& path, int size) {
+    fz_pixmap* pix = nullptr;
+    bool ok = true;
+    fz_try(ctx) {
+        pix = fz_new_pixmap(ctx, fz_device_rgb(ctx), size, size, nullptr, 0);
+        unsigned char* samples = fz_pixmap_samples(ctx, pix);
+        const int n = fz_pixmap_components(ctx, pix);
+        const int stride = fz_pixmap_stride(ctx, pix);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const bool left = x < size / 2;
+                const bool top = y < size / 2;
+                int rgb[3] = {220, 20, 20};           // 左上：红
+                if (!left && top) rgb[0] = 20, rgb[1] = 180, rgb[2] = 20;      // 右上：绿
+                if (left && !top) rgb[0] = 20, rgb[1] = 20, rgb[2] = 220;      // 左下：蓝
+                if (!left && !top) rgb[0] = 230, rgb[1] = 200, rgb[2] = 20;    // 右下：黄
+                unsigned char* px = samples + static_cast<std::size_t>(y) * stride + x * n;
+                px[0] = static_cast<unsigned char>(rgb[0]);
+                px[1] = static_cast<unsigned char>(rgb[1]);
+                px[2] = static_cast<unsigned char>(rgb[2]);
+                if (n > 3) px[3] = 255;
+            }
+        }
+        fz_save_pixmap_as_png(ctx, pix, path.string().c_str());
+    }
+    fz_catch(ctx) {
+        std::cout << "  生成四象限 PNG 失败: " << fz_caught_message(ctx) << "\n";
+        ok = false;
+    }
+    if (pix != nullptr) fz_drop_pixmap(ctx, pix);
+    return ok;
+}
+
 struct Rgb {
     int r = 255;
     int g = 255;
@@ -64,6 +100,9 @@ Rgb pixelAt(const RasterImage& image, int x, int y) {
 }
 
 bool isReddish(const Rgb& c) { return c.r > 160 && c.g < 110 && c.b < 110; }
+bool isGreenish(const Rgb& c) { return c.g > 140 && c.r < 110 && c.b < 110; }
+bool isBluish(const Rgb& c) { return c.b > 160 && c.r < 110 && c.g < 110; }
+bool isYellowish(const Rgb& c) { return c.r > 170 && c.g > 140 && c.b < 110; }
 bool isWhitish(const Rgb& c) { return c.r > 235 && c.g > 235 && c.b > 235; }
 
 std::string describe(const Rgb& c) {
@@ -200,7 +239,34 @@ int main() {
         check(isWhitish(elsewhere), "旋转页面其它位置保持白纸 " + describe(elsewhere));
     }
 
-    // ---- 6. 参数校验 ----
+    // ---- 6. 方向：四象限图贴上去不能上下/左右镜像（手写签名"倒过来"就是这里翻的） ----
+    {
+        const fs::path quad = dir / "quad.png";
+        fz_context* qctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+        check(qctx != nullptr && makeQuadPng(qctx, quad, 100), "写出 100×100 四象限图");
+        if (qctx != nullptr) fz_drop_context(qctx);
+
+        const fs::path out = dir / "quad-stamp.pdf";
+        ImageStampSpec spec;
+        spec.page = 0;
+        spec.rect = RectD{100, 700, 200, 800};
+        spec.imagePath = quad;
+        Status stampSt = backend->stampImage(blank, out, spec);
+        check(stampSt.ok(), "四象限图插入: " + stampSt.toString());
+
+        RasterImage raster;
+        check(renderPage(out, &raster), "渲染四象限结果页");
+        const Rgb tl = pixelAt(raster, 125, 725);
+        const Rgb tr = pixelAt(raster, 175, 725);
+        const Rgb bl = pixelAt(raster, 125, 775);
+        const Rgb br = pixelAt(raster, 175, 775);
+        check(isReddish(tl), "左上角仍是红色（没被上下/左右翻） " + describe(tl));
+        check(isGreenish(tr), "右上角仍是绿色 " + describe(tr));
+        check(isBluish(bl), "左下角仍是蓝色 " + describe(bl));
+        check(isYellowish(br), "右下角仍是黄色 " + describe(br));
+    }
+
+    // ---- 7. 参数校验 ----
     {
         ImageStampSpec spec;
         spec.page = 0;
