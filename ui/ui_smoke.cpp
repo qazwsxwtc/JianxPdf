@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QRectF>
 #include <QGuiApplication>
+#include <QImage>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -80,6 +81,9 @@
 #include "PdfViewWidget.h"
 #include "PrintDialog.h"
 #include "SecurityDialog.h"
+#include "SignatureDialog.h"
+#include "SignImageDialog.h"
+#include "SignaturePad.h"
 #include "WatermarkDialog.h"
 #include "RedactDialog.h"
 #include "pdfword/converter.hpp"
@@ -147,6 +151,36 @@ int main(int argc, char** argv) {
               TR("清空列表把命令行入列的文件移除了（后续用例复位）"));
     }
 
+    // ---- 数字签名窗口：能构造、证书/落款/输出三类控件都在、按钮状态跟构建能力一致 ----
+    if (!sample.isEmpty() && QFileInfo::exists(sample)) {
+        SignatureDialog sigDlg(converter->pdfBackend(), sample);
+        check(sigDlg.windowTitle().startsWith(TR("数字签名 — ")),
+              TR("数字签名窗口标题带源文件名"));
+        check(sigDlg.findChild<QLineEdit*>(QStringLiteral("pfxPath")) != nullptr,
+              TR("数字签名窗口有证书路径输入框"));
+        check(sigDlg.findChild<QLineEdit*>(QStringLiteral("pfxPassword")) != nullptr,
+              TR("数字签名窗口有证书密码输入框（密码模式）"));
+        auto* pageSpin = sigDlg.findChild<QSpinBox*>(QStringLiteral("signPage"));
+        check(pageSpin != nullptr && pageSpin->maximum() >= 1,
+              TR("数字签名窗口按文档页数限制页码"));
+        auto* placementBox = sigDlg.findChild<QComboBox*>(QStringLiteral("signPlacement"));
+        check(placementBox != nullptr && placementBox->count() == 5,
+              TR("数字签名窗口有五个落款位置（四角 + 不可见）"));
+        auto* signBtn = sigDlg.findChild<QPushButton*>(QStringLiteral("signButton"));
+        check(signBtn != nullptr, TR("数字签名窗口有“签名并另存为”按钮"));
+        check(sigDlg.findChild<QPushButton*>(QStringLiteral("verifySignatureButton")) != nullptr,
+              TR("数字签名窗口有“验证签名”按钮"));
+        auto* outputEdit = sigDlg.findChild<QLineEdit*>(QStringLiteral("signOutput"));
+        check(outputEdit != nullptr && !outputEdit->text().isEmpty(),
+              TR("数字签名窗口预填了“主名_已签名.pdf”输出路径"));
+        check(sigDlg.findChild<QPlainTextEdit*>(QStringLiteral("signatureList")) != nullptr,
+              TR("数字签名窗口有签名列表输出区"));
+        if (signBtn != nullptr) {
+            check(signBtn->isEnabled() == pw::signatureAvailable(nullptr),
+                  TR("签名按钮只在构建带 OpenSSL 时可用"));
+        }
+    }
+
     check(window.menuBar()->actions().size() == 8,
           TR("主窗口有 8 个顶级菜单（文件/转换/PDF 工具/批量/编辑与批注/视图/帮助/语言）"));
     check(window.windowTitle().startsWith(QStringLiteral("Pdf-Toolkit")), TR("窗口标题以 Pdf-Toolkit 开头"));
@@ -159,7 +193,7 @@ int main(int argc, char** argv) {
     QStringList wanted{
         TR("开始转换…"), TR("合并 PDF…"), TR("拆分 PDF…"),
         TR("抽取页面…"), TR("页面编辑…"),
-        TR("元数据…"), TR("加密 / 解密…"), TR("压缩…"),
+        TR("元数据…"), TR("加密 / 解密…"), TR("数字签名…"), TR("压缩…"),
         TR("水印…"), TR("红敏脱敏…"), TR("批量红敏脱敏…"),
         TR("图片转 PDF…"),
         TR("LibreOffice 下载…"),
@@ -176,6 +210,26 @@ int main(int argc, char** argv) {
     if (!missing.isEmpty()) std::printf("       缺少: %s\n", missing.join(QStringLiteral(" / ")).toLocal8Bit().constData());
     // 旧的合并式窗口已拆掉，菜单里不应再出现"文档工具"
     check(!actions.contains(TR("文档工具…")), TR("PDF 工具菜单里不再有“文档工具…”"));
+
+    // 手写签名归到 PDF 工具（紧挨数字签名），不再挂在编辑与批注下
+    auto menuTexts = [](QMenu* m) {
+        QStringList out;
+        if (m == nullptr) return out;
+        for (auto* a : m->actions()) out << a->text();
+        return out;
+    };
+    QMenu* pdfMenuSmoke = nullptr;
+    QMenu* editMenuSmoke = nullptr;
+    for (auto* a : window.menuBar()->actions()) {
+        QMenu* m = a->menu();
+        if (m == nullptr) continue;
+        if (a->text().startsWith(TR("PDF 工具"))) pdfMenuSmoke = m;
+        if (m->objectName() == QStringLiteral("menuEditAnnot")) editMenuSmoke = m;
+    }
+    check(pdfMenuSmoke != nullptr && menuTexts(pdfMenuSmoke).contains(TR("手写签名…")),
+          TR("PDF 工具菜单里有「手写签名…」"));
+    check(editMenuSmoke != nullptr && !menuTexts(editMenuSmoke).contains(TR("手写签名…")),
+          TR("编辑与批注菜单里不再有「手写签名…」"));
     check(actions.contains(TR("关于 Pdf-Toolkit…")), TR("帮助菜单里有“关于 Pdf-Toolkit…”"));
     check(actions.contains(TR("检查更新…")), TR("帮助菜单里有“检查更新…”"));
     QAction* autoUpdate = nullptr;
@@ -499,6 +553,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<FindReplaceDialog> findDlg;
     std::unique_ptr<ReplaceImageDialog> imgReplaceDlg;
     std::unique_ptr<FormDialog> formDlg;
+    std::unique_ptr<SignImageDialog> signImageDlg;
     if (!samples.isEmpty()) {
         editor = std::make_unique<PageEditorDialog>(converter->pdfBackend(), sample, nullptr, QString(), nullptr);
         auto splitDlg = std::make_unique<SplitDialog>(converter->pdfBackend(), sample, nullptr);
@@ -518,6 +573,8 @@ int main(int argc, char** argv) {
         imgReplaceDlg =
             std::make_unique<ReplaceImageDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
         formDlg = std::make_unique<FormDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
+        signImageDlg =
+            std::make_unique<SignImageDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
         check(editor != nullptr, TR("页面编辑器构造成功"));
         // PDF 工具菜单下的每个窗口都要有进度条，避免以后新加窗口漏掉
         struct ProgCase { QWidget* dlg; const char* name; const char* label; };
@@ -589,6 +646,82 @@ int main(int argc, char** argv) {
               TR("OCR 窗口显示引擎能力（可用语言/不可用原因）"));
         check(ocrDlg->findChild<QPushButton*>(QStringLiteral("ocrStartButton")) != nullptr,
               TR("OCR 窗口有开始识别按钮"));
+
+        // ---- 手写签名窗口：手写板能落笔、导出透明底、默认落位可用 ----
+        {
+            auto* pad = signImageDlg->findChild<SignaturePad*>(QStringLiteral("signaturePad"));
+            auto* tabs = signImageDlg->findChild<QTabWidget*>(QStringLiteral("signImageTabs"));
+            check(pad != nullptr, TR("手写签名窗口有手写板"));
+            check(tabs != nullptr && tabs->count() == 2, TR("手写签名有「手写 / 导入图片」两个页签"));
+            check(signImageDlg->findChild<QPushButton*>(QStringLiteral("signPickRect")) != nullptr,
+                  TR("手写签名选区行有「在预览里框选」按钮"));
+            check(signImageDlg->findChild<QPushButton*>(QStringLiteral("signApply")) != nullptr,
+                  TR("手写签名窗口有插入按钮"));
+            auto* x0 = signImageDlg->findChild<QDoubleSpinBox*>(QStringLiteral("signX0"));
+            auto* x1 = signImageDlg->findChild<QDoubleSpinBox*>(QStringLiteral("signX1"));
+            auto* y1 = signImageDlg->findChild<QDoubleSpinBox*>(QStringLiteral("signY1"));
+            check(x0 != nullptr && x1 != nullptr && y1 != nullptr && x1->value() > x0->value() &&
+                      y1->value() > 0.0,
+                  TR("手写签名默认给了非空的落位选区"));
+
+            if (pad != nullptr) {
+                const QPointF start(30, 90);
+                QMouseEvent press(QEvent::MouseButtonPress, start, pad->mapToGlobal(start),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(pad, &press);
+                for (const QPointF& p : {QPointF(80, 60), QPointF(140, 100), QPointF(200, 70)}) {
+                    QMouseEvent move(QEvent::MouseMove, p, pad->mapToGlobal(p), Qt::NoButton,
+                                     Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(pad, &move);
+                }
+                QMouseEvent release(QEvent::MouseButtonRelease, QPointF(200, 70),
+                                    pad->mapToGlobal(QPointF(200, 70)), Qt::LeftButton,
+                                    Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(pad, &release);
+                check(!pad->isEmpty() && pad->strokeCount() == 1, TR("在手写板上拖一笔能被记下来"));
+
+                const QImage ink = pad->toImage();
+                check(!ink.isNull() && ink.hasAlphaChannel(), TR("手写签名导出带透明通道"));
+                // 导出按 4 倍分辨率画，所以不能直接跟控件像素比；只要明显小于整块板（4 倍）就说明裁剪生效
+                check(ink.width() < pad->width() * 4 && ink.height() < pad->height() * 4,
+                      TR("导出图按笔迹裁剪，不带整块空白"));
+                check(qAlpha(ink.pixel(0, 0)) == 0, TR("导出图四角是透明的"));
+
+                pad->undoStroke();
+                check(pad->isEmpty(), TR("撤销一笔后手写板回到空白"));
+            }
+
+            // 截一张图，方便人眼核查布局（和主窗口/打印窗口的截图同一套 shotDir）
+            signImageDlg->show();
+            QApplication::processEvents();
+            QDir().mkpath(shotDir);
+            check(signImageDlg->grab().save(
+                      QDir(shotDir).filePath(QStringLiteral("sign-image-dialog.png")), "PNG"),
+                  TR("手写签名窗口截了图"));
+            signImageDlg->hide();
+
+            // 选区行的框选按钮：点下去窗口藏起来 + 预览进入框选态，框完把四个坐标回填
+            if (x0 != nullptr && smokeViewer != nullptr &&
+                signImageDlg->findChild<QPushButton*>(QStringLiteral("signPickRect")) != nullptr) {
+                signImageDlg->show();
+                QApplication::processEvents();
+                signImageDlg->findChild<QPushButton*>(QStringLiteral("signPickRect"))->click();
+                check(signImageDlg->isHidden(), TR("点框选按钮后签名窗口先收起来"));
+                check(smokeViewer->isSelectMode(), TR("点框选按钮后预览进入框选态"));
+
+                smokeViewer->rectSelected(2, QRectF(100.0, 220.0, 200.0, 60.0));
+                QApplication::processEvents();
+                auto* y0 = signImageDlg->findChild<QDoubleSpinBox*>(QStringLiteral("signY0"));
+                auto* page = signImageDlg->findChild<QSpinBox*>(QStringLiteral("signPage"));
+                check(x0->value() == 100.0 && y0 != nullptr && y0->value() == 220.0 &&
+                          x1->value() == 300.0 && y1->value() == 280.0,
+                      TR("框选后四个坐标自动回填"));
+                check(page != nullptr && page->value() == 2, TR("框选后页码跟着回到第 2 页"));
+                check(!signImageDlg->isHidden() && !smokeViewer->isSelectMode(),
+                      TR("框选完签名窗口自己回来、预览退出框选态"));
+                signImageDlg->hide();
+            }
+        }
 
         // ---- 打印窗口：打印机能力 + 实时预览 ----
         auto printDoc = converter->pdfBackend()->open(pw::fsPath(sample.toUtf8().toStdString()));

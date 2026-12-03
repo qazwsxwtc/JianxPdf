@@ -28,6 +28,19 @@ struct DocumentInfo {
     std::string backendName;    // "mupdf" / "stub"
 };
 
+// 在页面上叠加一张图片（手写签名 / 印章 / 图标）。
+// 与 imageWatermark 的区别：不铺满、不平铺，位置和大小完全由 rect 决定；
+// 与 replaceImage 的区别：不铺白底、不抹原文，只是把图片叠在原有内容上面。
+// 坐标是页面显示空间 pt（左上原点、y 向下），与预览框选、批注一致。
+struct ImageStampSpec {
+    int page = 0;             // 0 基页号
+    RectD rect;               // 落位矩形（显示空间 pt）
+    fs::path imagePath;       // PNG / JPG / BMP；PNG 的透明通道会保留
+    bool keepAspect = true;   // true = 等比装进 rect 并居中；false = 拉伸铺满 rect
+    double opacity = 1.0;     // 0..1，半透明签名用
+    double rotateDeg = 0.0;   // 顺时针旋转角度，绕 rect 中心
+};
+
 // 单份已打开的 PDF。所有方法都是 const/无状态，方便 UI 多线程渲染同一文档。
 class IPdfDocument {
 public:
@@ -191,6 +204,12 @@ public:
     // items 为空等于"清空目录"。
     virtual Status setOutline(const fs::path& input, const fs::path& output,
                               const std::vector<OutlineItem>& items,
+                              const std::string& password = std::string()) = 0;
+
+    // 在页面上叠一张图片（手写签名 / 印章）：见上面的 ImageStampSpec。
+    // 只改 output，input 不动；加密文档需给 password。
+    virtual Status stampImage(const fs::path& input, const fs::path& output,
+                              const ImageStampSpec& spec,
                               const std::string& password = std::string()) = 0;
 
     // 取某页"落在给定矩形内"的文字（字符中心落在框里才算）。

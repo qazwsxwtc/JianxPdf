@@ -16,6 +16,7 @@
 #include "pdfword/job.hpp"
 #include "pdfword/page_selection.hpp"
 #include "pdfword/path_util.hpp"
+#include "pdfword/signature.hpp"
 
 namespace fs = std::filesystem;
 using namespace pw;
@@ -72,9 +73,18 @@ void printUsage() {
   "                                      按框改字：只动这一块，不整篇搜同一个词\n"
   "  pdfword add-text   <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <text> [--color #RRGGBB] [--font-size N]\n"
   "                                      往框里加字（不铺白底、不碰原文）\n"
+        "  pdfword stamp-image <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <image>\n"
+        "                   [--stretch] [--opacity 0..1] [--rotate DEG]\n"
+        "      把手写签名 / 印章图片叠到选区上：不铺白底、不抹原文；默认等比装进选框居中，\n"
+        "      --stretch 拉伸铺满，--rotate 顺时针角度（绕选框中心），PNG 透明通道保留\n"
         "  pdfword outline <in.pdf> [--txt out.txt]      打印 / 导出书签目录\n"
         "  pdfword set-outline <in.pdf> <out.pdf> <level:page:title> ... [--from out.txt]\n"
         "      level 从 0 起（0 = 顶级），page 从 1 起（0 = 没有跳转）；不给项等于清空目录\n"
+        "  pdfword sign <in.pdf> <out.pdf> --pfx cert.pfx [--pfx-password P] [--name 显示名]\n"
+        "                   [--reason 原因] [--location 地点] [--contact 联系方式]\n"
+        "                   [--page N] [--rect x0,y0,x1,y1] [--corner br|bl|tr|tl] [--invisible] [--certify]\n"
+        "      用 PKCS#12 证书签一份 PDF，源文件不动；--certify = 认证签名（之后禁止改动）\n"
+        "  pdfword verify <in.pdf>                         校验文档里的数字签名\n"
         "  加密 PDF 在上述命令后追加 --password <pwd>\n";
 }
 
@@ -943,6 +953,42 @@ int cmdReplaceImage(const std::vector<std::string>& args) {
     return 0;
 }
 
+// stamp-image <in.pdf> <out.pdf> <page> <rect> <image> [--stretch] [--opacity O] [--rotate DEG]
+int cmdStampImage(const std::vector<std::string>& args) {
+    ImageStampSpec spec;
+    std::vector<std::string> pos;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--stretch") {
+            spec.keepAspect = false;
+        } else if (args[i] == "--opacity" && i + 1 < args.size()) {
+            spec.opacity = std::stod(args[++i]);
+        } else if (args[i] == "--rotate" && i + 1 < args.size()) {
+            spec.rotateDeg = std::stod(args[++i]);
+        } else {
+            pos.push_back(args[i]);
+        }
+    }
+    if (pos.size() < 5) return printUsage(), 1;
+    spec.page = std::stoi(pos[2]) - 1;
+    if (spec.page < 0) {
+        std::cerr << "页号从 1 开始\n";
+        return 1;
+    }
+    spec.rect = parseRectStr(pos[3]);
+    if (spec.rect.empty()) {
+        std::cerr << "签名区域为空，格式应为 x0,y0,x1,y1（单位 pt，页面左上原点）\n";
+        return 1;
+    }
+    spec.imagePath = pos[4];
+
+    Config cfg = loadConfig(gSelf);
+    Converter converter(cfg);
+    Status st = converter.pdfBackend()->stampImage(pos[0], pos[1], spec, gPassword);
+    if (!st.ok()) return reportStatus(st);
+    std::cout << "已插入签名图片 -> " << pos[1] << "\n";
+    return 0;
+}
+
 // replace-at <in.pdf> <out.pdf> <page> <rect> <text> [--delete-only] [--color ..] [--font-size ..]
 int cmdReplaceTextAt(const std::vector<std::string>& args) {
     std::vector<std::string> pos;
@@ -1122,9 +1168,152 @@ int cmdSetOutline(const std::vector<std::string>& args) {
     return 0;
 }
 
+// ---------------------------------------------------------------------------
+// 数字签名
+// ---------------------------------------------------------------------------
+
+// sign <in.pdf> <out.pdf> --pfx cert.pfx [--pfx-password P] [--name 显示名]
+//      [--reason 原因] [--location 地点] [--contact 联系方式]
+//      [--page N] [--rect x0,y0,x1,y1] [--corner br|bl|tr|tl] [--invisible] [--certify]
+int cmdSign(const std::vector<std::string>& args) {
+    if (args.size() < 2) return printUsage(), 1;
+
+    SignRequest req;
+    bool invisible = false;
+    std::string corner = "br";
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        if (a == "--pfx" && i + 1 < args.size()) {
+            req.pfxPath = fsPath(args[++i]);
+        } else if (a == "--pfx-password" && i + 1 < args.size()) {
+            req.pfxPassword = args[++i];
+        } else if (a == "--name" && i + 1 < args.size()) {
+            req.displayName = args[++i];
+        } else if (a == "--reason" && i + 1 < args.size()) {
+            req.reason = args[++i];
+        } else if (a == "--location" && i + 1 < args.size()) {
+            req.location = args[++i];
+        } else if (a == "--contact" && i + 1 < args.size()) {
+            req.contactInfo = args[++i];
+        } else if (a == "--page" && i + 1 < args.size()) {
+            req.page = std::stoi(args[++i]) - 1;
+        } else if (a == "--rect" && i + 1 < args.size()) {
+            req.rect = parseRectStr(args[++i]);
+        } else if (a == "--corner" && i + 1 < args.size()) {
+            corner = args[++i];
+        } else if (a == "--invisible") {
+            invisible = true;
+        } else if (a == "--certify") {
+            req.certify = true;
+        } else {
+            std::cerr << "未知参数: " << a << "\n";
+            return 1;
+        }
+    }
+    if (req.pfxPath.empty()) {
+        std::cerr << "缺少 --pfx <证书文件.pfx>\n";
+        return 1;
+    }
+    req.readPassword = gPassword;
+
+    Config cfg = loadConfig(gSelf);
+    Converter converter(cfg);
+    auto opened = converter.pdfBackend()->open(fsPath(args[0]), gPassword);
+    if (!opened.ok()) return reportStatus(opened.status());
+    const int pageCount = opened.value()->info().pageCount;
+    if (req.page < 0 || req.page >= pageCount) {
+        std::cerr << "页码超出范围（1-" << pageCount << "）\n";
+        return 1;
+    }
+
+    // 不指定位置时默认盖在右下角：190x62pt（A4 上大概一行落款的大小）
+    if (!invisible && req.rect.empty()) {
+        PageInfo pi;
+        if (opened.value()->pageInfo(req.page, &pi).ok() && pi.widthPt > 0 && pi.heightPt > 0) {
+            const double w = 190.0;
+            const double h = 62.0;
+            const double margin = 16.0;
+            double x0 = pi.widthPt - w - margin;
+            double y0 = pi.heightPt - h - margin;
+            if (corner == "bl") {
+                x0 = margin;
+            } else if (corner == "tl") {
+                x0 = margin;
+                y0 = margin;
+            } else if (corner == "tr") {
+                y0 = margin;
+            }
+            x0 = std::max(2.0, x0);
+            y0 = std::max(2.0, y0);
+            req.rect = RectD{x0, y0, x0 + w, y0 + h};
+        }
+    }
+    // CLI 自己按页宽算好了矩形（或干脆不可见），核心层就不要再按角重算
+    req.placement = invisible ? SignaturePlacement::Invisible : SignaturePlacement::Custom;
+
+    // 证书先读一遍：密码错在这里就报，别等签完才发现
+    auto certInfo = readCertificate(req.pfxPath, req.pfxPassword);
+    if (!certInfo.ok()) return reportStatus(certInfo.status());
+
+    Status st = signPdf(fsPath(args[0]), fsPath(args[1]), req);
+    if (!st.ok()) return reportStatus(st);
+
+    std::cout << "已签名 -> " << fsUtf8(fsPath(args[1])) << "\n";
+    std::cout << "  签名人: "
+              << (req.displayName.empty() ? certInfo.value().commonName : req.displayName) << "\n";
+    std::cout << "  证书: " << certInfo.value().subject << "\n";
+    std::cout << "  有效期: " << certInfo.value().notBefore << " ~ " << certInfo.value().notAfter
+              << "\n";
+    if (certInfo.value().selfSigned) {
+        std::cout << "  提示: 自签证书在别人的电脑上会显示「证书不受信任」，"
+                     "但文档摘要校验仍然有效\n";
+    }
+    return 0;
+}
+
+// verify <in.pdf>：逐条列出签名并给结论
+int cmdVerify(const std::vector<std::string>& args) {
+    if (args.empty()) return printUsage(), 1;
+    auto res = verifySignatures(fsPath(args[0]), gPassword);
+    if (!res.ok()) return reportStatus(res.status());
+    const std::vector<SignatureInfo>& items = res.value();
+    if (items.empty()) {
+        std::cout << "没有数字签名\n";
+        return 0;
+    }
+    int bad = 0;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const SignatureInfo& s = items[i];
+        std::cout << "[" << (i + 1) << "] " << (s.fieldName.empty() ? "签名域" : s.fieldName);
+        if (s.page > 0) std::cout << "（第 " << s.page << " 页）";
+        std::cout << "\n";
+        if (!s.hasSignature) {
+            std::cout << "    状态: 空签名域（还没签）\n";
+            continue;
+        }
+        std::cout << "    签名人: " << s.signerName << "\n";
+        if (!s.distinguishedName.empty()) std::cout << "    证书: " << s.distinguishedName << "\n";
+        if (!s.signedAt.empty()) std::cout << "    时间: " << s.signedAt << "\n";
+        if (!s.reason.empty()) std::cout << "    原因: " << s.reason << "\n";
+        if (!s.location.empty()) std::cout << "    地点: " << s.location << "\n";
+        std::cout << "    摘要: " << (s.digestOk ? "通过（文件未被改动）" : "不通过") << "\n";
+        std::cout << "    证书: "
+                  << (s.certificateTrusted ? "受信任"
+                                           : (s.selfSigned ? "自签名（未接入系统信任库）" : "不受信任"))
+                  << "\n";
+        if (!s.coversWholeDocument) {
+            std::cout << "    范围: 只覆盖到签名时的那一版，之后文件又被追加/修改过\n";
+        }
+        if (!s.issue.empty()) std::cout << "    问题: " << s.issue << "\n";
+        if (!s.digestOk) ++bad;
+    }
+    std::cout << "\n共 " << items.size() << " 条签名，" << (bad == 0 ? "全部通过校验" : "存在校验失败")
+              << "\n";
+    return bad == 0 ? 0 : 3;
+}
+
 // 前置声明：main 里调用，实现放在 main 之后
 int dispatch(const std::string& cmd, std::vector<std::string>& args);
-
 // 参数统一成 UTF-8 之后再进 core。
 // Windows 上绝不能走 main(char**) —— 那条路拿到的是本地代码页（中文系统 CP936），
 // 文件名里只要有该代码页表示不了的字符（日文假名、西里尔字母、emoji…）就会变成 '?'，
@@ -1201,6 +1390,7 @@ int dispatch(const std::string& cmd, std::vector<std::string>& args) {
     if (cmd == "find") return cmdFind(args);
     if (cmd == "replace") return cmdReplace(args);
     if (cmd == "replace-image") return cmdReplaceImage(args);
+    if (cmd == "stamp-image") return cmdStampImage(args);
     if (cmd == "replace-at") return cmdReplaceTextAt(args);
     if (cmd == "add-text") return cmdAddText(args);
     if (cmd == "outline") return cmdOutline(args);
@@ -1280,6 +1470,8 @@ int dispatch(const std::string& cmd, std::vector<std::string>& args) {
     if (cmd == "encrypt") return cmdEncrypt(args);
     if (cmd == "decrypt") return cmdDecryptOrCompress("decrypt", args);
     if (cmd == "compress") return cmdDecryptOrCompress("compress", args);
+    if (cmd == "sign") return cmdSign(args);
+    if (cmd == "verify") return cmdVerify(args);
 
     if (cmd == "watermark" && args.size() >= 3) {
         float opacity = 0.3f;

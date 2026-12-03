@@ -24,6 +24,12 @@ set(PDFWORD_UI_SOURCES
     MetadataDialog.h
     SecurityDialog.cpp
     SecurityDialog.h
+    SignatureDialog.cpp
+    SignatureDialog.h
+    SignImageDialog.cpp
+    SignImageDialog.h
+    SignaturePad.cpp
+    SignaturePad.h
     CompressDialog.cpp
     CompressDialog.h
     WatermarkDialog.cpp

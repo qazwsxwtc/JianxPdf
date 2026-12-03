@@ -79,6 +79,7 @@ private slots:
     void editPages();
     void openMetadata();
     void openSecurity();
+    void openSignature();
     void openCompress();
     void openWatermark();
     void openRedact();
@@ -89,6 +90,7 @@ private slots:
     // 编辑与批注：5 个子功能，各开一个窗口
     void openTextImage();
     void openAnnot();
+    void openSignImage();
     void openLink();
     void openFindReplace();
     void openForm();

@@ -23,7 +23,7 @@ pdfword/
 │   └── capi/               稳定 C ABI（pdfword.dll），web 壳的接入点
 ├── ui/            Qt 6 Widgets：可停靠文件面板 + PDF 预览 + 菜单化工具（只调 core）
 │   └── resources/           logo（pdftoolkit.png / .ico）+ icons.qrc + pdftoolkit.rc
-├── cli/           命令行：doctor / convert / info / text / render / merge / split / watermark / imgwatermark / ocr / outline / set-outline
+├── cli/           命令行：doctor / convert / info / text / render / merge / split / watermark / imgwatermark / ocr / outline / set-outline / sign / verify
 ├── tests/         冒烟测试（无外部依赖，ctest 可跑）
 ├── cmake/         FindMuPDF.cmake
 ├── config/        pdfword.ini 模板（外部依赖路径都在这里注入）
@@ -109,6 +109,16 @@ pwsh -File scripts\vcpkg-mirror.ps1 -Packages libmupdf:x64-windows
 
 vcpkg 的 `x64-windows` 是动态库三元组，依赖 DLL（harfbuzz、freetype、jpeg62、openjp2、z、bz2 …）
 会在构建时自动拷到 exe 目录，不用手工处理。
+
+**数字签名需要 OpenSSL**（vcpkg 的 `openssl` 端口，`libcrypto-3-x64.dll` 同样会自动拷到 exe 目录）：
+
+```powershell
+D:\vcpkg\vcpkg.exe install openssl:x64-windows
+```
+
+`core/CMakeLists.txt` 自己 `find_package(OpenSSL COMPONENTS Crypto)`，找到就定义
+`PDFWORD_HAVE_OPENSSL` 并链接进来，配置阶段打印一行 `-- 签名: 使用 OpenSSL 3.x.x`；
+找不到时签名功能自动退化成“返回 BackendMissing”，其余 PDF 功能不受影响。
 
 ### OCR 引擎的编译前提（Windows 内置 OCR）
 
@@ -353,7 +363,7 @@ form-dialog` **二十六张图**可以直接打开看布局，
 | --- | --- | --- |
 | 文件(&F) | 添加文件… / 移除选中 / 清空列表 ‖ 打印…（`Ctrl+P`）/ 退出 | 往待处理列表里加文件（PDF、docx、doc、odt、rtf、txt、xlsx、pptx）；「打印…」打开打印窗口（打印机能力 + 实时预览） |
 | 转换(&C) | 开始转换…（`Ctrl+Enter`） | 先弹**目标格式对话框**：文件清单 + `pdf` / `docx` 选择 + 输出目录（留空=源同目录）+ PDF 密码，确认后才入队 |
-| PDF 工具(&P) | 合并 PDF… / 拆分 PDF… / 抽取页面… / 页面编辑… ‖ 元数据… / 加密 / 解密… / 压缩… / 水印… / 红敏脱敏… / 图片转 PDF… / OCR 文字识别…（前四项是页面级操作，分线后七项是文档级操作，每个都开独立窗口） | 见下表 |
+| PDF 工具(&P) | 合并 PDF… / 拆分 PDF… / 抽取页面… / 页面编辑… ‖ 元数据… / 加密 / 解密… / 数字签名… / 手写签名… / 压缩… / 水印… / 红敏脱敏… / 图片转 PDF… / OCR 文字识别…（前四项是页面级操作，分线后九项是文档级操作，每个都开独立窗口） | 见下表 |
 | 编辑与批注(&E) | 修改文字、图片… / 注释批注… / 添加超链接… / 查找替换… / 表单处理… | 见下节「编辑与批注菜单项」 |
 | 视图(&V) | **两级子菜单**：`文件列表 ▸`（显示文件列表 / 隐藏文件列表 ‖ 靠左 / 靠右）+ `日志窗口 ▸`（显示 / 隐藏）+ `书签目录 ▸`（显示书签目录 / 隐藏书签目录）+ `缩放 ▸`（放大一档 / 缩小一档 ‖ 适应宽度 / 适应窗口 / 实际大小 100%） | 文件面板显隐与停靠位置（也可直接把面板拖成浮动窗口）；日志窗口显隐；书签面板显隐；缩放与适应 |
 | 帮助(&H) | 能力报告 | 弹出后端 / LibreOffice / OCR 诊断（LibreOffice 版本取自缓存，还没转换过就写"未检测"） |
@@ -370,6 +380,8 @@ form-dialog` **二十六张图**可以直接打开看布局，
 | `页面编辑…` | 删除 / 上移下移置顶置底重排 / 旋转 / 裁剪 / 插入空白页 / 插入其他 PDF 页，最后 `另存为…` |
 | `元数据…` | 单独窗口：标题 / 作者 / 主题 / 关键词，「读取当前」自动带出原值，「写入并另存为…」输出 `_元数据.pdf` |
 | `加密 / 解密…` | 单独窗口：AES-128 加密（打开密码 + 所有者密码 + 允许打印/复制/修改/批注四个权限位）；解密读“打开密码”字段，另存 `_解密.pdf` |
+| `数字签名…` | 单独窗口：`.pfx/.p12` 证书 + 密码 → 「读取证书」显示主体/签发者/序列号/有效期；填签名人、原因、位置；选页码 + 四角之一（或不可见签名）；可勾认证签名（`/Perms /DocMDP`）；输出 `_已签名.pdf`；「验证签名」列出每条签名的摘要/信任/覆盖结论 |
+| `手写签名…` | 单独窗口：手写板（可撤销 / 清空 / 换色换粗细）或导入签名图（白底转透明），点选区行的「在预览里框选…」在页面上拖框定位置；可等比/拉伸、半透明、旋转，另存为新 PDF |
 | `压缩…` | 单独窗口：显示源文件大小，一键「压缩并另存为…」（字体子集化 + 流压缩 + 垃圾回收），完成后在同一窗口显示 before → after |
 | `水印…` | 单独窗口，**文字 / 图片两个页签**，不透明度共用（0.02–1.00，文字默认 0.15）：文字页填内容（默认「内部资料」）+ **位置下拉（12 种，默认左上角）**；图片页选 PNG/JPG/BMP/TIFF + 宽度占页宽比例（0.05–1.00，默认 0.30）+ 「网格平铺」（间距 = 水印宽的 1.6 倍）。「加水印并另存为…」输出 `_水印.pdf` |
 | `红敏脱敏…` | 单独窗口：**六类复选（手机号 / 身份证号 / 银行卡号 / 护照号 / 邮箱 / 地址，默认全选，至少选一类）**。按规则扫描文字层，命中处用 sanitize filter 把原文字从内容流里**真删除**，再压黑块；输出 `_脱敏.pdf`，源文件不动。一处没命中时不生成文件。只处理页面文字层（批注 / 表单值 / 附件 / 元数据不在此列），扫描件请先 OCR；地址按“省 / 市 / 区县 + 路 / 街 / 号”结构识别，可能有个别误判 |
@@ -389,7 +401,7 @@ form-dialog` **二十六张图**可以直接打开看布局，
 五个窗口全是**非模态**的（`show()` 打开，不是 `exec()`）：弹着的时候主窗口照常能点、预览照常能滚，
 不会被"模态阻塞"把输入吞掉（这正是之前"框选点了没反应"的根子）。同一时间只留一个编辑窗口。
 
-四个带位置的窗口（批注 / 超链接 / 替换图片 / 制作表单）都有「在预览里框选位置」按钮：
+五个带位置的窗口（批注 / 超链接 / 替换图片 / 制作表单，加上 PDF 工具里的手写签名）都有「在预览里框选位置」按钮：
 点一下，正在编辑的那个窗口会先**自动收起来**（它本身是模态窗口，留着就把预览挡住了），
 主窗口随即可以操作；预览进入框选模式（十字光标），按住左键拖一个框，松手后页码与四个坐标
 自动填进窗口，窗口自己弹回来。30 秒不拖框会自动返回，不会把窗口卡在隐藏状态；
@@ -540,6 +552,104 @@ PDF 里的“书签”和“目录”是同一个东西（文档里那棵 `/Outl
 - 机器上一台打印机都没有时，窗口会直接说明“去 Windows 设置里添加打印机”，
   「打印」按钮禁用，而不是提交一个空作业。
 
+### 数字签名（PKCS#7 / CMS）
+
+`PDF 工具 → 数字签名…`。给 PDF 追加一条**标准数字签名**（`/SubFilter /adbe.pkcs7.detached`），
+Adobe Acrobat / 福昕 / 浏览器 PDF 阅读器都能识别为“已签名”并显示签名为有效。
+
+先要有一张证书：Windows 上从 `certmgr.msc`（当前用户 → 个人 → 证书 → 右键 → 所有任务 → 导出）
+导出成 **.pfx / .p12**，导出时设的密码就是窗口里要填的“证书密码”。自签测试证书也能签，
+只是别人电脑上会显示“证书不受信任”，但**文件没被改动**这个结论仍然成立。
+
+| 窗口里的项 | 说明 |
+| --- | --- |
+| 证书 / 密码 / `读取证书` | 先读出主体、颁发者、序列号、有效期、密钥位数，确认选对了再签 |
+| 显示名 | 写进签名字典的 `/Name`；留空用证书 CN |
+| 签署原因 / 地点 / 联系方式 | `/Reason`、`/Location`、`/ContactInfo`，阅读器的签名面板里能看到 |
+| 页码 + 落款位置 | 四角选一个，或用“不可见签名”只签不画（190×62pt，距页边 16pt） |
+| 认证签名 | 打开 `DocMDP`（`/P 1`）：签完即锁定，之后任何改动都会被阅读器报成“文档已被修改”。合同/公文建议开，需要后续填表就别开 |
+| 输出 | 默认 `主名_已签名.pdf`，**必须另存**，不允许覆盖源文件 |
+| `验证签名` | 把文档里所有签名域逐条列出：摘要是否通过、证书是否受信、是否只覆盖签名时的版本、具体问题 |
+
+实现要点（`core/src/pdf_backend_mupdf.cpp` 末尾“数字签名”段）：
+
+- 签名值是 detached CMS（OpenSSL `CMS_sign`，SHA-256，带签名者证书），只把 DER 塞进 `/Contents`，
+  摘要算的是 `/ByteRange` 覆盖的两段字节——所以**签完之后文件一个字节都不能动**。
+- `/Contents` 预留 8KB，落盘后按真实字节偏移把 `/ByteRange` 的四个 10 位占位数字和十六进制
+  `/Contents` 原地回填，长度不变。这里没有走 MuPDF 的 `pdf_sign_signature`：它在
+  “增量段里已有未保存签名”这一场景下会把 `/ByteRange` 末尾长度算成负数或天文数字。
+- 签名字典、`/V`、`/AcroForm /SigFlags`、外观（中文名用非嵌入 CJK 字体自绘面板）都是自己建的；
+  已签名的文档再签一次走**增量更新**，旧签名仍然有效，只是不再覆盖整个文件。
+- 校验用自写的 verifier（`check_certificate` / `check_digest` / `get_signatory`），
+  证书链走 OpenSSL 默认信任库，自签证书单独标出来，不当成“坏签名”。
+
+限制（都写在窗口里或 CLI 报错里，不会闷着）：
+
+- **加密文档要先解密**再签（提示“请先在「加密 / 解密」里去密码再签名”）；签名后不再加密。
+- 只认 **.pfx / .p12 文件**，不直接读 Windows 证书store（先在 `certmgr.msc` 里导出）。
+- 证书链太长（DER 超过 8KB）会报“签名体积超出 /Contents 预留空间”。
+- 时间戳（`/SubFilter /ETSI.CAdES.detached` + TSA）和 LTV 长期验证未做，当前是基础版 B-B 签名。
+
+CLI 等价能力：
+
+```powershell
+# 签名（不写 --rect/--invisible 时默认盖在右下角；--corner br|bl|tr|tl 换角）
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 `
+    --name "张三" --reason "确认合同内容" --location "武汉" --page 1 --corner br --certify
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --invisible      # 只签不画
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --rect "40,700,230,762"
+.\build\mupdf\bin\pdfword_cli.exe verify signed.pdf                                   # 逐条校验，有不通过返回码 3
+```
+
+签名能力依赖 OpenSSL：CMake 找到 OpenSSL（vcpkg 的 `openssl` 即可）就自动打开，
+配置阶段会打印 `-- 签名: 使用 OpenSSL 3.x.x`；找不到时入口仍在，但窗口/CLI 会明确说“当前构建不带签名能力”。
+没编 MuPDF 的 stub 构建里，这些函数返回 `BackendMissing`，不会假成功。
+
+### 电子签名（手写签名图片落位）
+
+`PDF 工具 → 手写签名…`（紧挨着「数字签名…」）。这是**外观签名**：把一段手写笔迹（或签名照片）作为图片贴到页面上的
+指定位置，用于合同落款、审批单签字、报价单盖章这类场景。它和上面的数字签名是两回事——
+数字签名用证书锁住整份文件的字节、能被阅读器验证；手写签名只是页面上的一个图形对象，
+**别人改文件不会被发现**，需要法律效力请两者叠加使用（先贴签名，再用证书签一次）。
+
+窗口里两种签名来源：
+
+| 来源 | 说明 |
+| --- | --- |
+| 手写签名 | 白板上用鼠标 / 触控笔写，可撤销一笔、清空、换颜色与笔粗细；导出时按笔迹包围盒裁剪、背景透明 |
+| 导入图片 | PNG / JPG / BMP 都行；勾「把白底转成透明」后按阈值把纸底抠掉（232 默认，笔迹浅往右调） |
+
+落位与样式：
+
+- 点选区右边的「在预览里框选…」，窗口会先收起来，在页面预览上拖一个方框，页码和四个坐标自动填回来；
+  也可以直接填页码 + 坐标（单位 pt，页面左上角为原点、y 向下，和批注/OCR 一套坐标）。
+- 「保持比例」勾选 = 等比缩放到框内并居中；不勾 = 拉伸铺满整个框。
+- 可调不透明度（半透明签名）与旋转角（顺时针、绕选框中心）。
+- 产物必须另存，源文件不动；签名图先落到系统临时目录再嵌进 PDF，关闭窗口自动清掉。
+
+实现要点（`core/src/pdf_backend_mupdf.cpp` 的 `writeImageStamp`）：
+
+- 只往页面 `/Contents` 末尾追加一段 `q … cm /PwSignImg Do Q`，前面垫一个 `q`、后面收一个 `Q`，
+  原内容一个字节不改；PNG 的 alpha 由 `pdf_add_image` 自动生成 `/SMask` 保留。
+- 落位不是"直接写矩形"：先按等比算出图片实际占的显示空间矩形，需要旋转就把左上/右上/左下
+  三个角绕选框中心转，再乘 `inv(pageCtm)` 换成页面用户空间，组成 `cm` 的 `a b c d e f`。
+  所以 `/Rotate 90/180`、`CropBox` 不从 `(0,0)` 开始的页面也能贴正（测试里专门验了 90° 旋转）。
+- 半透明走 `/ExtGState` 的 `/ca`，每个签名一个独立 GS 名字，不会覆盖页面原有的透明度设置。
+- 不抹原文、不铺白底：和 `replaceImage`（白底盖掉原图再铺新图）是两条不同的路径。
+
+CLI 等价能力：
+
+```powershell
+# 把签名图贴到第 1 页的 (400,600)-(560,680)（单位 pt，左上原点）
+.\build\mupdf\bin\pdfword_cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png
+# 拉伸铺满 + 70% 不透明度 + 顺时针 5°
+.\build\mupdf\bin\pdfword_cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png `
+    --stretch --opacity 0.7 --rotate 5
+```
+
+`tests/stamp_image_test.cpp` 覆盖等比 / 拉伸 / 旋转 90° / 半透明 / `/Rotate 90` 页面五条路径：造一张纯红 PNG 贴到空白页，
+渲染回位图后逐像素断言"框内是签名色、框外还是白纸、旋转后该空的地方空出来"。
+
 ## 打包与安装包
 
 一条命令出两个交付物（`packaging\build-installer.ps1`）：
@@ -629,6 +739,8 @@ pwsh -File packaging\build-installer.ps1
 | 图片转 PDF | core / MuPDF 后端 | ✅ 已验证（`pdf_add_image` + Form XObject，图片原始像素无损嵌入；`--a4` 等比居中） |
 | 元数据读 / 写 | core / MuPDF 后端 | ✅ 已验证（trailer `/Info`，空字段即删除；读写往返一致） |
 | 加密 / 解密 | core / MuPDF 后端 | ✅ 已验证（AES-128；加密件 `is_encrypted=True`、不带密码报“需要密码”、带密码可解密回原页数） |
+| 数字签名 / 验签（PKCS#7 detached） | core / MuPDF + OpenSSL | ✅ 已验证（`tests/sign_test.cpp` 33 项全绿：现场生成 RSA-2048 自签证书 → 签名 → 摘要通过、覆盖全文、签名人/原因/地点/时间/序列号读回一致；篡改 1 字节后摘要必须失败；二次签名后两条都有效且第一条只覆盖前一版；认证签名写出 `/Perms /DocMDP` 且摘要通过；拒绝覆盖源文件。真实 195 KB PDF 用 CLI `sign` → `verify` 往返确认） |
+| 手写签名 / 印章图片落位（`stampImage`） | core + CLI + C ABI + ui | ✅ 已验证（`tests/stamp_image_test.cpp` 25 项全绿：纯红 PNG 贴到空白页后按像素断言等比居中、`--stretch` 铺满、旋转 90° 后横图变竖图且原位空出、50% 不透明度得到红白混合色、`/Rotate 90` 的页面仍落在显示空间框的位置，空选区与越界页码被拒；界面冒烟覆盖手写板落笔/导出透明底/撤销与默认落位） |
 | 压缩 | core / MuPDF 后端 | ✅ 已验证（字体子集 + 流压缩 + 垃圾回收：9 页 274 KB → 220 KB，首像素完全一致） |
 | PDF 水印（文字） | core / MuPDF 后端 | ✅ 已验证（graft + Form XObject 叠加：82 页全部可加水印，中文水印可提取到文字层，原页渲染像素级不变；12 种位置全部出件，九宫格 + 居中斜放 + 水平铺满 + 45° 铺满逐张渲染核对过方位） |
 | PDF 水印（图片） | core / MuPDF 后端 | ✅ 已验证（透明底 PNG 居中/平铺：9 页 190,688 B → 193,149 B（居中，每页一张）与 194,670 B（平铺，每页 30 格）；82 页 4,859,511 B → 4,934,195 B，用时 0.3 s；输出里只有 1 个 `/Image` + 1 个 `/SMask`，平铺不会复制像素） |
@@ -648,6 +760,9 @@ pwsh -File packaging\build-installer.ps1
   `抽取页面…` 读不到页数时会明确提示“读不到页数（文件打不开或已加密，先解密再抽取）”，
   不会放过一个荒唐的页码范围；`加密 / 解密…` 窗口里的“打开密码”字段就是解密入口，
   填对才会另存 `_解密.pdf`。
+- **数字签名只认 .pfx / .p12 文件**：不直接读 Windows 证书store（先导出），不做时间戳
+  （`/ETSI.CAdES.detached` + TSA）和 LTV 长期验证，当前是基础 B-B 签名；加密文档必须先解密再签，
+  签名后不再加密；证书链 DER 超过 8 KB 会报“签名体积超出 /Contents 预留空间”。
 - **文字水印 12 种位置**：`top-left`（默认）/ `top-center` / `top-right` / `middle-left` / `center` /
   `middle-right` / `bottom-left` / `bottom-center` / `bottom-right` / `center-diagonal` /
   `tile-horizontal` / `tile-diagonal`，未知取值按 `top-left` 处理。单条字号是页宽短边的 8%，
@@ -743,6 +858,8 @@ pwsh -File packaging\build-installer.ps1
 .\build\msvc-x64\bin\pdfword_cli.exe setmeta in.pdf out.pdf --title "合同" --author "张三"
 .\build\msvc-x64\bin\pdfword_cli.exe encrypt in.pdf enc.pdf 888888 owner --allow print,copy
 .\build\msvc-x64\bin\pdfword_cli.exe decrypt enc.pdf dec.pdf --password 888888
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 --name "张三"
+.\build\mupdf\bin\pdfword_cli.exe verify signed.pdf
 .\build\msvc-x64\bin\pdfword_cli.exe compress in.pdf small.pdf
 .\build\msvc-x64\bin\pdfword_cli.exe watermark in.pdf out.pdf "内部资料" 0.3
 .\build\msvc-x64\bin\pdfword_cli.exe watermark in.pdf out.pdf "内部资料" --opacity 0.3 --position tile-diagonal

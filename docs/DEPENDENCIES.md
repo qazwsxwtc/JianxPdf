@@ -244,7 +244,43 @@ MuPDF 是 **AGPL-3.0 / Artifex 商业许可**双授权。本工程是 `unofficia
 
 ---
 
-## 三、两件都装好之后
+## 三、OpenSSL（数字签名，可选）
+
+只有「数字签名」用到，其余 PDF 功能不依赖它；没装就自动退化，不影响构建。
+
+```powershell
+D:\vcpkg\vcpkg.exe install openssl:x64-windows
+```
+
+`core/CMakeLists.txt` 里是 `find_package(OpenSSL QUIET COMPONENTS Crypto)`，命中就定义
+`PDFWORD_HAVE_OPENSSL=1` 并 `target_link_libraries(pdfword_core PUBLIC OpenSSL::Crypto)`；
+`tests/CMakeLists.txt` 因为跨目录看不见这个导入目标，自己再 `find_package` 一次。
+配置阶段会打印：
+
+```
+-- 签名: 使用 OpenSSL 3.6.5
+```
+
+`x64-windows` 三元组会把 `libcrypto-3-x64.dll` 自动拷到 `build/mupdf/bin`，和 MuPDF 的
+一堆依赖 DLL 放在一起，**发布时这个 DLL 必须跟着 exe 走**（`windeployqt` 不会带它）。
+
+验证（自签证书也能跑通全链路）：
+
+```powershell
+# 用测试程序现场生成 RSA-2048 自签证书 + test.pfx（密码 test123），再签 6 组用例
+.\build\mupdf\bin\pdfword_sign_test.exe
+
+.\build\mupdf\bin\pdfword_cli.exe sign .\in.pdf .\signed.pdf --pfx .\test.pfx --pfx-password test123 --name "张三"
+.\build\mupdf\bin\pdfword_cli.exe verify .\signed.pdf
+```
+
+期望：`sign` 打印签名人/证书/有效期，`verify` 打印“摘要: 通过（文件未被改动）”、
+“证书: 自签名（未接入系统信任库）”。把 `signed.pdf` 里任意一字节改掉再 `verify`，
+摘要必须变成“Signature invalidated by change to document.”，返回码 3。
+
+---
+
+## 四、两件都装好之后
 
 ```powershell
 .\build\mupdf\bin\pdfword_cli.exe doctor

@@ -69,6 +69,8 @@
 #include "PrintDialog.h"
 #include "RedactDialog.h"
 #include "SecurityDialog.h"
+#include "SignatureDialog.h"
+#include "SignImageDialog.h"
 #include "SplitDialog.h"
 #include "WatermarkDialog.h"
 #include "pdfword/page_selection.hpp"
@@ -1210,7 +1212,7 @@ void MainWindow::createMenus() {
                            &MainWindow::startConversion);
 
     // ---- PDF 工具 ----
-    // 页面级操作在前，文档级操作在后（中间隔一条线），五项各开一个独立窗口
+    // 页面级操作在前，文档级操作在后（中间隔一条线），六项各开一个独立窗口
     auto* pdfMenu = menuBar()->addMenu(TR("PDF 工具(&P)"));
     pdfMenu->addAction(TR("合并 PDF…"), this, &MainWindow::mergePdfs);
     pdfMenu->addAction(TR("拆分 PDF…"), this, &MainWindow::splitPdf);
@@ -1219,6 +1221,9 @@ void MainWindow::createMenus() {
     pdfMenu->addSeparator();
     pdfMenu->addAction(TR("元数据…"), this, &MainWindow::openMetadata);
     pdfMenu->addAction(TR("加密 / 解密…"), this, &MainWindow::openSecurity);
+    pdfMenu->addAction(TR("数字签名…"), this, &MainWindow::openSignature);
+    // 手写签名和数字签名挨着放：前者是外观（贴手写图），后者是证书，常配合使用
+    pdfMenu->addAction(TR("手写签名…"), this, &MainWindow::openSignImage);
     pdfMenu->addAction(TR("压缩…"), this, &MainWindow::openCompress);
     pdfMenu->addAction(TR("水印…"), this, &MainWindow::openWatermark);
     pdfMenu->addAction(TR("红敏脱敏…"), this, &MainWindow::openRedact);
@@ -2278,8 +2283,16 @@ void MainWindow::openSecurity() {
     dlg.exec();
 }
 
-void MainWindow::openCompress() {
+void MainWindow::openSignature() {
     const QString source = choosePdfSource();
+    if (source.isEmpty()) return;
+    // 签名需要 .pfx/.p12 证书；构建时没编进 OpenSSL 就在窗口里说清楚原因，入口不消失
+    SignatureDialog dlg(converter_->pdfBackend(), source, this);
+    connect(&dlg, &SignatureDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
+    dlg.exec();
+}
+
+void MainWindow::openCompress() {    const QString source = choosePdfSource();
     if (source.isEmpty()) return;
     CompressDialog dlg(converter_->pdfBackend(), source, this);
     connect(&dlg, &CompressDialog::logMessage, this, [this](const QString& text) { appendLog(text); });
@@ -2399,7 +2412,7 @@ void MainWindow::openBatch(int op) {
     dlg.exec();
 }
 
-// ---- 编辑与批注：5 个窗口 ---------------------------------------------------
+// ---- 编辑与批注：5 个窗口（外加 PDF 工具菜单里的「手写签名」）--------------------
 //
 // 这些窗口一律**非模态**（show() 而不是 exec()）。它们是"一边看预览一边填"的工具：
 // 模态会把主窗口和预览一起框死——用户点「在预览里框选」时，鼠标事件根本到不了预览，
@@ -2460,6 +2473,17 @@ void MainWindow::openLink() {
     if (source.isEmpty()) return;
     auto* dlg = new LinkDialog(converter_->pdfBackend(), source, viewer_, this);
     connect(dlg, &LinkDialog::logMessage, this, &MainWindow::appendLog);
+    connect(dlg, &QDialog::finished, this, [this]() {
+        if (viewer_ != nullptr) viewer_->setSelectMode(false);
+    });
+    presentEditDialog(editDialog_, dlg);
+}
+
+void MainWindow::openSignImage() {
+    const QString source = choosePdfSource();
+    if (source.isEmpty()) return;
+    auto* dlg = new SignImageDialog(converter_->pdfBackend(), source, viewer_, this);
+    connect(dlg, &SignImageDialog::logMessage, this, &MainWindow::appendLog);
     connect(dlg, &QDialog::finished, this, [this]() {
         if (viewer_ != nullptr) viewer_->setSelectMode(false);
     });

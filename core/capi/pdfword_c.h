@@ -154,6 +154,13 @@ PW_API int pw_pdf_replace_text(pw_context* ctx, const char* path, const char* ou
 PW_API int pw_pdf_replace_image(pw_context* ctx, const char* path, const char* output, int page_index,
                                 double x0, double y0, double x1, double y1, const char* image);
 
+// 在页面上叠一张图片（手写签名 / 印章）：不铺白底、不抹原文，只往内容流末尾追加。
+// keep_aspect 非 0 = 等比装进矩形并居中，0 = 拉伸铺满；opacity 0..1；
+// rotate_deg 是顺时针角度（绕矩形中心）。坐标同样是显示空间 pt（左上原点、y 向下）。
+PW_API int pw_pdf_stamp_image(pw_context* ctx, const char* path, const char* output, int page_index,
+                              double x0, double y0, double x1, double y1, const char* image,
+                              int keep_aspect, double opacity, double rotate_deg);
+
 // 按矩形就地改写一块文字（预览里"框住这块 → 改字"走这条）：只动 rect 里那块，
 // 不会把别处的同名文字一起改掉。delete_only 非 0 时只把原文盖掉、不写新字。
 // page_index 0 基，坐标是页面显示空间 pt（左上原点、y 向下）。

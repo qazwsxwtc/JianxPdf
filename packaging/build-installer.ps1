@@ -30,6 +30,32 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 # ---------- 0) 干净的运行目录：主程序 + 运行库，不含 CLI / DLL / 测试残留 ----------
 $appStage = Join-Path $Root 'packaging\_app'
+
+# OpenSSL 运行库：数字签名靠它，windeployqt 不认识这个依赖。
+# 缺了 libcrypto-*.dll，pdftoolkit.exe 一启动就会报"找不到 DLL"，所以打包前在这里兜住。
+$crypto = Get-ChildItem -LiteralPath $src -Recurse -File -Filter 'libcrypto-*.dll' -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if (-not $crypto) {
+    $bins = @(
+        (Join-Path $env:VCPKG_ROOT 'installed\x64-windows\bin'),
+        'D:\vcpkg\installed\x64-windows\bin'
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    foreach ($bin in $bins) {
+        $found = Get-ChildItem -LiteralPath $bin -File -Filter 'libcrypto-*.dll' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($found) {
+            Copy-Item -LiteralPath $found.FullName -Destination $src -Force
+            $crypto = $found
+            break
+        }
+    }
+}
+if ($crypto) {
+    Write-Host "OpenSSL 运行库: $($crypto.Name)" -ForegroundColor Cyan
+} else {
+    Write-Warning "publish\ 里没有 libcrypto-*.dll —— 打出来的包会起不来（数字签名依赖它），先补一份再打包"
+}
+
 if (Test-Path -LiteralPath $appStage) { Remove-Item -LiteralPath $appStage -Recurse -Force }
 Write-Host "收集运行文件 ..."
 $exclude = @('pdfword_cli.exe', 'pdfword.dll', 'pw_ctx_check.txt')

@@ -11,6 +11,7 @@ add_library(pdfword_core STATIC
     src/docx_writer.cpp
     src/pdf_backend_factory.cpp
     src/pdf_backend_stub.cpp
+    src/pdf_sign_stub.cpp
     src/redact_detect.cpp
     src/converter.cpp
     src/job.cpp
@@ -39,10 +40,24 @@ if(PDFWORD_WITH_MUPDF)
     target_link_libraries(pdfword_core PUBLIC ${PW_MUPDF_TARGET})
 endif()
 
+# 数字签名：只需要 OpenSSL 的 libcrypto（读 .pfx、生成 PKCS#7、校验摘要），不链 libssl。
+# 没找到时签名入口统一返回 BackendMissing，其它功能不受影响。
+option(PDFWORD_WITH_OPENSSL "链接 OpenSSL 实现 PDF 数字签名" ON)
+if(PDFWORD_WITH_OPENSSL)
+    find_package(OpenSSL QUIET COMPONENTS Crypto)
+endif()
+if(OpenSSL_FOUND AND TARGET OpenSSL::Crypto)
+    target_compile_definitions(pdfword_core PRIVATE PDFWORD_HAVE_OPENSSL=1)
+    # PUBLIC：ui / cli / capi 都链 pdfword_core，libcrypto 要跟着一起带上
+    target_link_libraries(pdfword_core PUBLIC OpenSSL::Crypto)
+    message(STATUS "签名: 使用 OpenSSL ${OPENSSL_VERSION}")
+else()
+    message(STATUS "签名: 没找到 OpenSSL，数字签名功能关闭")
+endif()
+
 if(WIN32)
     # 注册表探测 LibreOffice 需要 advapi32
     target_link_libraries(pdfword_core PRIVATE advapi32)
-
     # OCR：Windows 10/11 自带的 Windows.Media.Ocr（离线、无模型文件、带词级矩形）。
     # 头文件在 Windows SDK 的 cppwinrt 目录里，默认不在 include 路径上，得单独加；
     # 运行期还需要 WindowsApp.lib 提供 WinRT 激活桩。

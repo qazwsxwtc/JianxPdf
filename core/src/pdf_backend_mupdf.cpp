@@ -7,16 +7,30 @@
 
 #include "pdfword/pdf_backend.hpp"
 #include "pdfword/i18n.hpp"
+#include "pdfword/signature.hpp"
 
 #if defined(PDFWORD_HAVE_MUPDF)
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
+#if defined(PDFWORD_HAVE_OPENSSL)
+// 只用到 crypto（读 .pfx、生成 PKCS#7、校验摘要），不碰 TLS，所以不需要 libssl。
+#include <openssl/bio.h>
+#include <openssl/cms.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/pkcs12.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
+#endif
+
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -86,9 +100,9 @@ static fz_document* openAnyDocU8(fz_context* ctx, const fs::path& p) {
 }
 
 static void savePdfDocU8(fz_context* ctx, pdf_document* doc, const fs::path& p,
-                         const pdf_write_options* opts) {
+                         const pdf_write_options* opts, const wchar_t* mode = L"wb") {
 #ifdef _WIN32
-    FILE* f = ::_wfopen(fsPathLong(p).wstring().c_str(), L"wb");
+    FILE* f = ::_wfopen(fsPathLong(p).wstring().c_str(), mode);
     if (f == nullptr) {
         // MuPDF 的错误缓冲只有两百来字节，整条超长路径塞进去会被截断、失去诊断价值，
         // 所以只报「文件名片段的字符数 + 尾部一段」，并点出两个真实原因：
@@ -4130,6 +4144,171 @@ Status writeRedacted(fz_context* ctx, const fs::path& input, const fs::path& out
     return Status::success();
 }
 
+// ---------------------------------------------------------------------------
+// 手写签名 / 印章：把一张图片叠在页面内容之上（不铺白底、不抹原文）
+// -------------------------------------------------------------------
+// 落位算法：
+//   1. 按 keepAspect 在显示空间里算出图片实际占的矩形（等比 = contain 到选框并居中）；
+//   2. 需要旋转就把这个矩形的左上 / 右上 / 左下三个角绕**选框中心**转
+//      （显示空间 y 向下，正角度就是视觉上的顺时针）；
+//   3. 三个角乘 inv(pageCtm) 换成页面用户空间，直接组成 cm 的 a b c d e f。
+//      图片 XObject 的坐标范围就是单位正方形，所以带 /Rotate 90/180 的页面、
+//      CropBox 不从 (0,0) 开始的页面都不用特殊处理。
+// 只往 /Contents 末尾追加一段 "q … cm /Name Do Q"（前面再垫一个 q、后面收一个 Q，
+// 防止原内容里没闭合的 q 把我们的 CTM 带歪），原有内容一个字节都不改。
+Status writeImageStamp(fz_context* ctx, const fs::path& input, const fs::path& output,
+                       const ImageStampSpec& spec, const std::string& password) {
+    if (spec.rect.empty()) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("签名区域为空，先框选一个位置"));
+    }
+    if (spec.imagePath.empty()) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("没有指定签名图片"));
+    }
+
+    char msg[512] = {0};
+    bool failed = false;
+    pdf_document* doc = nullptr;
+    fz_image* image = nullptr;
+
+    fz_try(ctx) {
+        doc = openPdfForEdit(ctx, input, password);
+        const int pageCount = pdf_count_pages(ctx, doc);
+        if (spec.page < 0 || spec.page >= pageCount) {
+            fz_throw(ctx, FZ_ERROR_ARGUMENT, "%s %d（0..%d）", pw::i18n::t("页码超出范围："), spec.page,
+                     pageCount - 1);
+        }
+        image = loadImageU8(ctx, spec.imagePath);
+        if (image == nullptr || image->w <= 0 || image->h <= 0) {
+            fz_throw(ctx, FZ_ERROR_ARGUMENT, "%s", pw::i18n::t("签名图片读不出来（支持 PNG / JPG / BMP）"));
+        }
+    }
+    fz_catch(ctx) {
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+        failed = true;
+    }
+    if (failed) {
+        if (image != nullptr) fz_drop_image(ctx, image);
+        if (doc != nullptr) pdf_drop_document(ctx, doc);
+        return Status::error(ErrorCode::InvalidArgument, msg);
+    }
+
+    fz_try(ctx) {
+        pdf_obj* pageobj = pdf_lookup_page_obj(ctx, doc, spec.page);
+        const PageTransform t = pageTransform(ctx, pageobj);
+
+        const double boxW = spec.rect.width();
+        const double boxH = spec.rect.height();
+        double drawW = boxW;
+        double drawH = boxH;
+        if (spec.keepAspect) {
+            const double imgW = std::max(1.0, double(image->w));
+            const double imgH = std::max(1.0, double(image->h));
+            const double s = std::min(boxW / imgW, boxH / imgH);
+            drawW = imgW * s;
+            drawH = imgH * s;
+        }
+        const double left = spec.rect.x0 + (boxW - drawW) * 0.5;
+        const double top = spec.rect.y0 + (boxH - drawH) * 0.5;
+
+        // 绕选框中心旋转（显示空间，y 向下）
+        const double cx = spec.rect.x0 + boxW * 0.5;
+        const double cy = spec.rect.y0 + boxH * 0.5;
+        const double rad = spec.rotateDeg * 3.14159265358979323846 / 180.0;
+        const double cs = std::cos(rad);
+        const double sn = std::sin(rad);
+        auto rotatePoint = [&](double x, double y) {
+            const double dx = x - cx;
+            const double dy = y - cy;
+            return fz_make_point(float(cx + dx * cs - dy * sn), float(cy + dx * sn + dy * cs));
+        };
+        const fz_point dispUL = rotatePoint(left, top);
+        const fz_point dispUR = rotatePoint(left + drawW, top);
+        const fz_point dispLL = rotatePoint(left, top + drawH);
+
+        // 显示空间 → 页面用户空间
+        const fz_point ul = fz_transform_point(dispUL, t.inv);
+        const fz_point ur = fz_transform_point(dispUR, t.inv);
+        const fz_point ll = fz_transform_point(dispLL, t.inv);
+        const fz_matrix place = fz_make_matrix(ur.x - ul.x, ur.y - ul.y, ll.x - ul.x, ll.y - ul.y, ul.x,
+                                               ul.y);
+
+        pdf_obj* imgRef = pdf_add_image(ctx, doc, image);
+        pdf_obj* pres = pdf_dict_get(ctx, pageobj, PDF_NAME(Resources));
+        if (!pdf_is_dict(ctx, pres)) {
+            pdf_dict_put_drop(ctx, pageobj, PDF_NAME(Resources), pdf_new_dict(ctx, doc, 2));
+            pres = pdf_dict_get(ctx, pageobj, PDF_NAME(Resources));
+        }
+        pdf_obj* pxo = pdf_dict_gets(ctx, pres, "XObject");
+        if (!pdf_is_dict(ctx, pxo)) {
+            pdf_dict_put_drop(ctx, pres, PDF_NAME(XObject), pdf_new_dict(ctx, doc, 2));
+            pxo = pdf_dict_gets(ctx, pres, "XObject");
+        }
+        char imgName[32] = "PwSignImg";
+        int suffix = 0;
+        while (pdf_dict_gets(ctx, pxo, imgName) != nullptr) {
+            std::snprintf(imgName, sizeof(imgName), "PwSignImg%d", ++suffix);
+        }
+        pdf_dict_puts(ctx, pxo, imgName, imgRef);
+        pdf_drop_obj(ctx, imgRef);
+
+        // 半透明签名：/ca（填充）与 /CA（描边）都要设，阅读器对图片用的是 /ca
+        double opacity = spec.opacity;
+        if (!(opacity >= 0.0)) opacity = 1.0;  // NaN 兜底
+        if (opacity < 0.0) opacity = 0.0;
+        if (opacity > 1.0) opacity = 1.0;
+        std::string gsRef;
+        if (opacity < 0.999) {
+            pdf_obj* pegs = pdf_dict_get(ctx, pres, PDF_NAME(ExtGState));
+            if (!pdf_is_dict(ctx, pegs)) {
+                pdf_dict_put_drop(ctx, pres, PDF_NAME(ExtGState), pdf_new_dict(ctx, doc, 2));
+                pegs = pdf_dict_get(ctx, pres, PDF_NAME(ExtGState));
+            }
+            char gsName[32] = "PwSignGs";
+            int gsSuffix = 0;
+            while (pdf_dict_gets(ctx, pegs, gsName) != nullptr) {
+                std::snprintf(gsName, sizeof(gsName), "PwSignGs%d", ++gsSuffix);
+            }
+            pdf_obj* gs = pdf_new_dict(ctx, doc, 4);
+            pdf_dict_put(ctx, gs, PDF_NAME(Type), PDF_NAME(ExtGState));
+            pdf_dict_put_real(ctx, gs, PDF_NAME(ca), float(opacity));
+            pdf_dict_put_real(ctx, gs, PDF_NAME(CA), float(opacity));
+            pdf_dict_puts(ctx, pegs, gsName, gs);
+            pdf_drop_obj(ctx, gs);
+            gsRef = std::string(" /") + gsName + " gs";
+        }
+
+        char ops[512];
+        std::snprintf(ops, sizeof(ops),
+                      "Q\nq%s %.5f %.5f %.5f %.5f %.5f %.5f cm /%s Do Q\n", gsRef.c_str(), place.a,
+                      place.b, place.c, place.d, place.e, place.f, imgName);
+        pdf_obj* preStream = addOpsStream(ctx, doc, "q\n");
+        pdf_obj* layerStream = addOpsStream(ctx, doc, ops);
+        pdf_obj* contents = pdf_dict_get(ctx, pageobj, PDF_NAME(Contents));
+        if (pdf_is_array(ctx, contents)) {
+            pdf_array_insert_drop(ctx, contents, preStream, 0);
+            pdf_array_push_drop(ctx, contents, layerStream);
+        } else {
+            pdf_obj* arr = pdf_new_array(ctx, doc, 3);
+            pdf_array_push_drop(ctx, arr, preStream);
+            if (contents != nullptr) pdf_array_push(ctx, arr, contents);
+            pdf_array_push_drop(ctx, arr, layerStream);
+            pdf_dict_put_drop(ctx, pageobj, PDF_NAME(Contents), arr);
+        }
+
+        pdf_write_options wo = writeOptions();
+        savePdfDocU8(ctx, doc, output, &wo);
+    }
+    fz_catch(ctx) {
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+        failed = true;
+    }
+
+    fz_drop_image(ctx, image);
+    pdf_drop_document(ctx, doc);
+    if (failed) return Status::error(ErrorCode::IoError, msg[0] != '\0' ? msg : pw::i18n::t("插入签名失败"));
+    return Status::success();
+}
+
 class MuPdfBackend : public IPdfBackend {
 public:
     explicit MuPdfBackend(const Config& config) : maxSide_(config.renderMaxSide) {}
@@ -4391,6 +4570,16 @@ public:
         });
     }
 
+    Status stampImage(const fs::path& input, const fs::path& output, const ImageStampSpec& spec,
+                      const std::string& password) override {
+        if (input.empty() || output.empty()) {
+            return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("输入或输出路径为空"));
+        }
+        return withContext([&](fz_context* ctx) -> Status {
+            return writeImageStamp(ctx, input, output, spec, password);
+        });
+    }
+
     Status redactSensitive(const fs::path& input, const fs::path& output,
                            const RedactOptions& options, const std::string& password,
                            RedactReport* report) override {
@@ -4550,6 +4739,1181 @@ private:
 std::shared_ptr<IPdfBackend> makeMuPdfBackend(const Config& config) {
     return std::make_shared<MuPdfBackend>(config);
 }
+
+// ===========================================================================
+// 数字签名
+// ---------------------------------------------------------------------------
+// 分工：
+//   * PDF 结构（新建签名域、外观、占位 /Contents、ByteRange 回填、增量保存）
+//     全部交给 MuPDF 的 pdf-signature 实现——它已经把"先写文件、再回填摘要"的
+//     顺序和 AcroForm/SigFlags 这些细节处理对了，自己重写一遍只会更脆；
+//   * 密码学（读 .pfx、生成 detached PKCS#7、校验摘要）由 OpenSSL 完成，
+//     通过 pdf_pkcs7_signer / pdf_pkcs7_verifier 两张回调表接进 MuPDF。
+// 这样既不依赖 MuPDF 编译时带 OpenSSL 支持（vcpkg 的包默认没带），
+// 也不用做字节级的 PDF 手术。
+// ===========================================================================
+#if defined(PDFWORD_HAVE_OPENSSL)
+
+namespace {
+
+// /Contents 的预留空间。1024 字节只够 RSA-2048 + 一张证书；这里给 8KB，
+// 装得下 4096 位密钥和两三级中间证书。真不够时 create_digest 会明确报错，
+// 不会悄悄截断（截断 = 产出一个验不过的签名）。
+constexpr size_t kSignatureReserve = 8192;
+
+void sslErrorText(char* out, size_t n) {
+    if (out == nullptr || n == 0) return;
+    out[0] = '\0';
+    const unsigned long err = ERR_get_error();
+    if (err != 0) ERR_error_string_n(err, out, n);
+}
+
+std::string x509NameField(X509_NAME* name, int nid) {
+    if (name == nullptr) return std::string();
+    const int idx = X509_NAME_get_index_by_NID(name, nid, -1);
+    if (idx < 0) return std::string();
+    ASN1_STRING* data = X509_NAME_ENTRY_get_data(X509_NAME_get_entry(name, idx));
+    if (data == nullptr) return std::string();
+    unsigned char* utf8 = nullptr;
+    const int len = ASN1_STRING_to_UTF8(&utf8, data);
+    std::string out;
+    if (len > 0 && utf8 != nullptr) out.assign(reinterpret_cast<char*>(utf8), std::size_t(len));
+    OPENSSL_free(utf8);
+    return out;
+}
+
+// XN_FLAG_RFC2253 会把非 ASCII 字节打成 "\E5\BC\A0" 这种十六进制转义，
+// 中文名字在界面上就成了乱码。这里把 \XX 还原成原始字节（其余反斜杠转义原样保留），
+// 还原后整串又是合法 UTF-8，PNG/控件直接能显示。
+std::string unescapeDnHex(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\' && i + 2 < text.size() &&
+            std::isxdigit(static_cast<unsigned char>(text[i + 1])) != 0 &&
+            std::isxdigit(static_cast<unsigned char>(text[i + 2])) != 0) {
+            const int hi = std::isdigit(static_cast<unsigned char>(text[i + 1]))
+                               ? text[i + 1] - '0'
+                               : std::tolower(static_cast<unsigned char>(text[i + 1])) - 'a' + 10;
+            const int lo = std::isdigit(static_cast<unsigned char>(text[i + 2]))
+                               ? text[i + 2] - '0'
+                               : std::tolower(static_cast<unsigned char>(text[i + 2])) - 'a' + 10;
+            out.push_back(static_cast<char>((hi << 4) | lo));
+            i += 2;
+        } else {
+            out.push_back(text[i]);
+        }
+    }
+    return out;
+}
+
+std::string x509NameText(X509_NAME* name) {
+    if (name == nullptr) return std::string();
+    BIO* bio = BIO_new(BIO_s_mem());
+    if (bio == nullptr) return std::string();
+    std::string out;
+    if (X509_NAME_print_ex(bio, name, 0, XN_FLAG_RFC2253) >= 0) {
+        char* p = nullptr;
+        const long n = BIO_get_mem_data(bio, &p);
+        if (n > 0 && p != nullptr) out = unescapeDnHex(std::string(p, std::size_t(n)));
+    }
+    BIO_free(bio);
+    return out;
+}
+
+std::string asn1TimeText(const ASN1_TIME* t) {
+    if (t == nullptr) return std::string();
+    struct tm tmValue {};
+    if (ASN1_TIME_to_tm(t, &tmValue) != 1) return std::string();
+    char buf[64] = {0};
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d UTC",
+                  tmValue.tm_year + 1900, tmValue.tm_mon + 1, tmValue.tm_mday,
+                  tmValue.tm_hour, tmValue.tm_min, tmValue.tm_sec);
+    return std::string(buf);
+}
+
+std::string asn1IntegerText(const ASN1_INTEGER* v) {
+    if (v == nullptr) return std::string();
+    BIO* bio = BIO_new(BIO_s_mem());
+    if (bio == nullptr) return std::string();
+    std::string out;
+    if (i2a_ASN1_INTEGER(bio, const_cast<ASN1_INTEGER*>(v)) > 0) {
+        char* p = nullptr;
+        const long n = BIO_get_mem_data(bio, &p);
+        if (n > 0 && p != nullptr) {
+            out.assign(p, std::size_t(n));
+            for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+    }
+    BIO_free(bio);
+    return out;
+}
+
+void fillCertificateInfo(X509* cert, CertificateInfo* info) {
+    if (cert == nullptr || info == nullptr) return;
+    X509_NAME* subject = X509_get_subject_name(cert);
+    X509_NAME* issuer = X509_get_issuer_name(cert);
+    info->subject = x509NameText(subject);
+    info->issuer = x509NameText(issuer);
+    info->commonName = x509NameField(subject, NID_commonName);
+    info->organization = x509NameField(subject, NID_organizationName);
+    info->email = x509NameField(subject, NID_pkcs9_emailAddress);
+    info->serial = asn1IntegerText(X509_get0_serialNumber(cert));
+    info->notBefore = asn1TimeText(X509_get0_notBefore(cert));
+    info->notAfter = asn1TimeText(X509_get0_notAfter(cert));
+    EVP_PKEY* pub = X509_get0_pubkey(cert);
+    info->keyBits = (pub != nullptr) ? EVP_PKEY_bits(pub) : 0;
+    info->selfSigned = (X509_NAME_cmp(subject, issuer) == 0);
+    const bool notYetValid = X509_cmp_current_time(X509_get0_notBefore(cert)) > 0;
+    const bool alreadyExpired = X509_cmp_current_time(X509_get0_notAfter(cert)) < 0;
+    info->expired = notYetValid || alreadyExpired;
+}
+
+// 从一个 detached PKCS#7 里取出签名人证书的信息（用于 /Contents 的展示）
+// 从 CMS 里挑出签名者证书。
+// 注意不要用 CMS_get0_signers：签名者标识若是 subjectKeyIdentifier（而不是
+// issuerAndSerialNumber），那个函数匹配不到证书，会返回空栈。这里改成
+// "谁不是别人证书的签发者，谁就是叶子"，没有链时取第一张。
+X509* selectLeafCert(STACK_OF(X509)* certs) {
+    const int n = (certs != nullptr) ? sk_X509_num(certs) : 0;
+    if (n <= 0) return nullptr;
+    for (int i = 0; i < n; ++i) {
+        X509* c = sk_X509_value(certs, i);
+        bool issuerOfOther = false;
+        for (int j = 0; j < n && !issuerOfOther; ++j) {
+            if (i == j) continue;
+            if (X509_check_issued(c, sk_X509_value(certs, j)) == X509_V_OK) issuerOfOther = true;
+        }
+        if (!issuerOfOther) return c;
+    }
+    return sk_X509_value(certs, 0);
+}
+
+bool readCmsSigner(const unsigned char* der, size_t len, CertificateInfo* info) {
+    if (der == nullptr || len == 0 || info == nullptr) return false;
+    const unsigned char* p = der;
+    CMS_ContentInfo* cms = d2i_CMS_ContentInfo(nullptr, &p, static_cast<long>(len));
+    if (cms == nullptr) return false;
+    bool ok = false;
+    STACK_OF(X509)* certs = CMS_get1_certs(cms);
+    X509* leaf = selectLeafCert(certs);
+    if (leaf != nullptr) {
+        fillCertificateInfo(leaf, info);
+        ok = true;
+    }
+    if (certs != nullptr) sk_X509_pop_free(certs, X509_free);
+    CMS_ContentInfo_free(cms);
+    return ok;
+}
+
+bool loadPfxFile(const fs::path& path, const std::string& password, EVP_PKEY** key,
+                 X509** cert, STACK_OF(X509)** chain, std::string* why) {
+    // 不用 fopen + d2i_PKCS12_fp：Windows 上那套 FILE* BIO 要求宿主导出
+    // OPENSSL_Applink，否则运行期直接报 "no OPENSSL_Applink"。自己读进内存更稳。
+    std::vector<unsigned char> data;
+    {
+        std::ifstream in;
+#ifdef _WIN32
+        in.open(fsPathLong(path).wstring().c_str(), std::ios::binary);
+#else
+        in.open(fsUtf8(path).c_str(), std::ios::binary);
+#endif
+        if (!in) {
+            *why = pw::i18n::t("证书文件打不开: ") + fsUtf8(path);
+            return false;
+        }
+        in.seekg(0, std::ios::end);
+        const std::streamoff size = in.tellg();
+        if (size <= 0) {
+            *why = pw::i18n::t("证书文件是空的: ") + fsUtf8(path);
+            return false;
+        }
+        in.seekg(0, std::ios::beg);
+        data.resize(static_cast<std::size_t>(size));
+        in.read(reinterpret_cast<char*>(data.data()), size);
+        if (!in) {
+            *why = pw::i18n::t("读取证书文件失败: ") + fsUtf8(path);
+            return false;
+        }
+    }
+
+    const unsigned char* p = data.data();
+    PKCS12* p12 = d2i_PKCS12(nullptr, &p, static_cast<long>(data.size()));
+    if (p12 == nullptr) {
+        *why = pw::i18n::t("不是有效的 PKCS#12 证书文件（扩展名应为 .pfx / .p12）");
+        return false;
+    }
+    const int ok = PKCS12_parse(p12, password.empty() ? nullptr : password.c_str(),
+                                key, cert, chain);
+    PKCS12_free(p12);
+    if (ok != 1 || *key == nullptr || *cert == nullptr) {
+        if (*key != nullptr) {
+            EVP_PKEY_free(*key);
+            *key = nullptr;
+        }
+        if (*cert != nullptr) {
+            X509_free(*cert);
+            *cert = nullptr;
+        }
+        if (*chain != nullptr) {
+            sk_X509_pop_free(*chain, X509_free);
+            *chain = nullptr;
+        }
+        *why = pw::i18n::t("证书打不开：密码错误，或文件里没有私钥");
+        return false;
+    }
+    return true;
+}
+
+// ---- 证书与 CMS -----------------------------------------------------------
+
+struct PwCredentials {
+    EVP_PKEY* key = nullptr;
+    X509* cert = nullptr;
+    STACK_OF(X509)* chain = nullptr;
+    std::string cn, org, orgUnit, email, country;
+};
+
+void freeCredentials(PwCredentials* cred) {
+    if (cred == nullptr) return;
+    if (cred->key != nullptr) EVP_PKEY_free(cred->key);
+    if (cred->cert != nullptr) X509_free(cred->cert);
+    if (cred->chain != nullptr) sk_X509_pop_free(cred->chain, X509_free);
+    cred->key = nullptr;
+    cred->cert = nullptr;
+    cred->chain = nullptr;
+}
+
+char* dupOrNull(fz_context* ctx, const std::string& s) {
+    return s.empty() ? nullptr : fz_strdup(ctx, s.c_str());
+}
+
+// data = ByteRange 覆盖到的字节（两段已拼接）。返回 detached PKCS#7 的 DER。
+bool cmsDetachedSign(PwCredentials& cred, const unsigned char* data, size_t len,
+                     std::vector<unsigned char>* der, std::string* why) {
+    BIO* bio = BIO_new_mem_buf(data, static_cast<int>(len));
+    if (bio == nullptr) {
+        *why = pw::i18n::t("OpenSSL 内存分配失败");
+        return false;
+    }
+    CMS_ContentInfo* cms = CMS_sign(cred.cert, cred.key, cred.chain, bio,
+                                    CMS_DETACHED | CMS_BINARY | CMS_NOSMIMECAP);
+    BIO_free(bio);
+    if (cms == nullptr) {
+        char err[256] = {0};
+        sslErrorText(err, sizeof(err));
+        *why = std::string(pw::i18n::t("生成 PKCS#7 签名失败: ")) + err;
+        return false;
+    }
+    unsigned char* out = nullptr;
+    const int len2 = i2d_CMS_ContentInfo(cms, &out);
+    CMS_ContentInfo_free(cms);
+    if (len2 <= 0 || out == nullptr) {
+        *why = pw::i18n::t("PKCS#7 编码失败");
+        OPENSSL_free(out);
+        return false;
+    }
+    der->assign(out, out + len2);
+    OPENSSL_free(out);
+    return true;
+}
+
+int hexValue(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// 在文件里定位 "N 0 obj ... endobj"，限定搜索范围，避免撞上别的对象里的字符串。
+bool findObjectSpan(const std::vector<unsigned char>& file, int objNum, size_t* begin,
+                    size_t* end) {
+    const std::string head = "\n" + std::to_string(objNum) + " 0 obj";
+    const std::string text(file.begin(), file.end());
+    size_t pos = text.find(head);
+    while (pos != std::string::npos) {
+        const size_t body = pos + head.size();
+        const size_t tail = text.find("endobj", body);
+        if (tail != std::string::npos) {
+            *begin = pos;
+            *end = tail + 6;
+            return true;
+        }
+        pos = text.find(head, pos + 1);
+    }
+    return false;
+}
+
+// 把 /ByteRange 和 /Contents 填成真实值，再算签名。
+//
+// 为什么不用 MuPDF 自带的 pdf_sign_signature：它在保存时会把待签对象挂到一个
+// 手里没有 end_ofs 的 xref 段上，回填时 xref->end_ofs 是未初始化的值，
+// 末尾长度会算成天文数字（实测 1.4e14），产出的 /ByteRange 直接越界。
+// 这里改成"先让 MuPDF 老老实实写文件，再按字节偏移自己回填"，逻辑少、可验证。
+bool sealSignatureObject(const fs::path& filePath, int objNum, PwCredentials& cred,
+                         std::string* why) {
+    std::vector<unsigned char> file;
+    {
+        std::ifstream in;
+#ifdef _WIN32
+        in.open(fsPathLong(filePath).wstring().c_str(), std::ios::binary);
+#else
+        in.open(fsUtf8(filePath).c_str(), std::ios::binary);
+#endif
+        if (!in) {
+            *why = pw::i18n::t("签名后重新打开文件失败");
+            return false;
+        }
+        in.seekg(0, std::ios::end);
+        const std::streamoff size = in.tellg();
+        in.seekg(0, std::ios::beg);
+        file.resize(static_cast<std::size_t>(size));
+        in.read(reinterpret_cast<char*>(file.data()), size);
+    }
+
+    size_t objBegin = 0;
+    size_t objEnd = 0;
+    if (!findObjectSpan(file, objNum, &objBegin, &objEnd)) {
+        *why = pw::i18n::t("在输出文件里找不到签名值对象");
+        return false;
+    }
+
+    const std::string text(file.begin(), file.end());
+    const size_t contentsKey = text.find("/Contents", objBegin);
+    if (contentsKey == std::string::npos || contentsKey > objEnd) {
+        *why = pw::i18n::t("签名值对象里没有 /Contents");
+        return false;
+    }
+    size_t lt = text.find('<', contentsKey);
+    if (lt == std::string::npos || lt > objEnd) {
+        *why = pw::i18n::t("/Contents 不是十六进制字符串");
+        return false;
+    }
+    size_t gt = lt + 1;
+    while (gt < objEnd && hexValue(static_cast<unsigned char>(text[gt])) >= 0) ++gt;
+    if (gt >= objEnd || text[gt] != '>') {
+        *why = pw::i18n::t("/Contents 十六进制串没有闭合");
+        return false;
+    }
+    const size_t hexLen = gt - (lt + 1);
+    if (hexLen < 64) {
+        *why = pw::i18n::t("/Contents 预留空间太小");
+        return false;
+    }
+
+    // /ByteRange 在 /Contents 前面；解析出四个整数的数字区间，之后按原宽度覆盖
+    const size_t brKey = text.rfind("/ByteRange", contentsKey);
+    if (brKey == std::string::npos) {
+        *why = pw::i18n::t("签名值对象里没有 /ByteRange");
+        return false;
+    }
+    const size_t lb = text.find('[', brKey);
+    if (lb == std::string::npos || lb > contentsKey) {
+        *why = pw::i18n::t("/ByteRange 格式不正确");
+        return false;
+    }
+    struct NumberSpan {
+        size_t begin = 0;
+        size_t end = 0;
+        long long value = 0;
+    };
+    NumberSpan numbers[4];
+    int found = 0;
+    size_t p = lb + 1;
+    while (found < 4 && p < contentsKey) {
+        while (p < contentsKey && (text[p] == ' ' || text[p] == '\r' || text[p] == '\n')) ++p;
+        if (p >= contentsKey || text[p] == ']') break;
+        const size_t start = p;
+        while (p < contentsKey && text[p] >= '0' && text[p] <= '9') ++p;
+        if (p == start) break;
+        numbers[found].begin = start;
+        numbers[found].end = p;
+        numbers[found].value = std::stoll(text.substr(start, p - start));
+        ++found;
+    }
+    if (found != 4) {
+        *why = pw::i18n::t("/ByteRange 不是四个整数");
+        return false;
+    }
+
+    // 覆盖范围：`<` 之前 + `>` 之后（与 MuPDF、Acrobat 的口径一致）
+    const size_t fileSize = file.size();
+    const size_t secondStart = gt + 1;
+    if (lt > fileSize || secondStart > fileSize) {
+        *why = pw::i18n::t("/Contents 位置异常");
+        return false;
+    }
+
+    // 1) 先填 /ByteRange（十进制，前面补 0 保持长度不变）。
+    //    必须比算摘要更早：摘要要盖住"最终写进文件的字节"，包括这四个数字。
+    const long long values[4] = {0, static_cast<long long>(lt), static_cast<long long>(secondStart),
+                                 static_cast<long long>(fileSize - secondStart)};
+    for (int i = 0; i < 4; ++i) {
+        std::string digits = std::to_string(values[i]);
+        const size_t width = numbers[i].end - numbers[i].begin;
+        if (digits.size() > width) {
+            *why = pw::i18n::t("文件太大，/ByteRange 预留位数不够");
+            return false;
+        }
+        digits.insert(0, width - digits.size(), '0');
+        for (size_t k = 0; k < width; ++k) {
+            file[numbers[i].begin + k] = static_cast<unsigned char>(digits[k]);
+        }
+    }
+
+    // 2) 取被覆盖的两段字节，生成签名
+    std::vector<unsigned char> covered;
+    covered.reserve(lt + (fileSize - secondStart));
+    covered.insert(covered.end(), file.begin(), file.begin() + static_cast<std::ptrdiff_t>(lt));
+    covered.insert(covered.end(), file.begin() + static_cast<std::ptrdiff_t>(secondStart), file.end());
+
+    std::vector<unsigned char> der;
+    if (!cmsDetachedSign(cred, covered.data(), covered.size(), &der, why)) return false;
+    if (der.size() * 2 > hexLen) {
+        *why = pw::i18n::t("签名体积超出 /Contents 预留空间（证书链太长）");
+        return false;
+    }
+
+    // 3) 填 /Contents：DER 转十六进制，剩下补 0
+    static const char* kHex = "0123456789ABCDEF";
+    for (size_t i = 0; i < hexLen; ++i) {
+        const std::size_t byteIndex = i / 2;
+        unsigned char v = 0;
+        if (byteIndex < der.size()) {
+            v = (i % 2 == 0) ? static_cast<unsigned char>((der[byteIndex] >> 4) & 0x0F)
+                             : static_cast<unsigned char>(der[byteIndex] & 0x0F);
+        }
+        file[lt + 1 + i] = static_cast<unsigned char>(kHex[v]);
+    }
+
+    // 3) 整体写回（长度没变，前面写过的偏移依旧成立）
+    std::ofstream out;
+#ifdef _WIN32
+    out.open(fsPathLong(filePath).wstring().c_str(), std::ios::binary | std::ios::trunc);
+#else
+    out.open(fsUtf8(filePath).c_str(), std::ios::binary | std::ios::trunc);
+#endif
+    if (!out) {
+        *why = pw::i18n::t("写回签名文件失败");
+        return false;
+    }
+    out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    if (!out.good()) {
+        *why = pw::i18n::t("写回签名文件失败");
+        return false;
+    }
+    return true;
+}
+
+// ---- MuPDF 的 verifier 回调 ----------------------------------------------
+
+struct PwVerifier {
+    pdf_pkcs7_verifier base {};
+    int refs = 1;
+};
+
+PwVerifier* asVerifier(pdf_pkcs7_verifier* verifier) {
+    return reinterpret_cast<PwVerifier*>(verifier);
+}
+
+void verifierDrop(fz_context*, pdf_pkcs7_verifier* verifier) {
+    PwVerifier* self = asVerifier(verifier);
+    if (--self->refs > 0) return;
+    delete self;
+}
+
+// 证书链是否受信：用 OpenSSL 的默认信任库（系统 CA 目录）走一遍 X509_verify_cert。
+// 自签证书（自己用 openssl 生成的那种）会明确返回 SELF_SIGNED，
+// 界面就能把"签名有效但证书不受信"和"文件被改过"分开说。
+pdf_signature_error verifierCheckCertificate(fz_context*, pdf_pkcs7_verifier*,
+                                             unsigned char* sig, size_t len) {
+    const unsigned char* p = sig;
+    CMS_ContentInfo* cms = d2i_CMS_ContentInfo(nullptr, &p, static_cast<long>(len));
+    if (cms == nullptr) return PDF_SIGNATURE_ERROR_UNKNOWN;
+
+    pdf_signature_error result = PDF_SIGNATURE_ERROR_NO_CERTIFICATE;
+    STACK_OF(X509)* all = CMS_get1_certs(cms);
+    X509* leaf = selectLeafCert(all);
+    if (leaf != nullptr) {
+        X509_STORE* store = X509_STORE_new();
+        X509_STORE_CTX* vctx = X509_STORE_CTX_new();
+        if (store != nullptr && vctx != nullptr) {
+            X509_STORE_set_default_paths(store);
+            if (X509_STORE_CTX_init(vctx, store, leaf, all) == 1) {
+                if (X509_verify_cert(vctx) == 1) {
+                    result = PDF_SIGNATURE_ERROR_OKAY;
+                } else {
+                    const int err = X509_STORE_CTX_get_error(vctx);
+                    if (err == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT) {
+                        result = PDF_SIGNATURE_ERROR_SELF_SIGNED;
+                    } else if (err == X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN) {
+                        result = PDF_SIGNATURE_ERROR_SELF_SIGNED_IN_CHAIN;
+                    } else {
+                        result = PDF_SIGNATURE_ERROR_NOT_TRUSTED;
+                    }
+                }
+            }
+        }
+        if (vctx != nullptr) X509_STORE_CTX_free(vctx);
+        if (store != nullptr) X509_STORE_free(store);
+    }
+    if (all != nullptr) sk_X509_pop_free(all, X509_free);
+    CMS_ContentInfo_free(cms);
+    return result;
+}
+
+pdf_signature_error verifierCheckDigest(fz_context* ctx, pdf_pkcs7_verifier*,
+                                        fz_stream* in, unsigned char* sig, size_t len) {
+    fz_buffer* buf = nullptr;
+    BIO* bio = nullptr;
+    BIO* sink = nullptr;
+    CMS_ContentInfo* cms = nullptr;
+    X509_STORE* store = nullptr;
+    pdf_signature_error result = PDF_SIGNATURE_ERROR_DIGEST_FAILURE;
+
+    fz_var(buf);
+    fz_var(bio);
+    fz_var(sink);
+    fz_var(cms);
+    fz_var(store);
+
+    fz_try(ctx) {
+        buf = fz_read_all(ctx, in, 0);
+        unsigned char* data = nullptr;
+        const size_t dataLen = fz_buffer_storage(ctx, buf, &data);
+        bio = BIO_new_mem_buf(data, static_cast<int>(dataLen));
+        const unsigned char* p = sig;
+        cms = d2i_CMS_ContentInfo(nullptr, &p, static_cast<long>(len));
+        if (bio != nullptr && cms != nullptr) {
+            sink = BIO_new(BIO_s_null());
+            store = X509_STORE_new();
+            if (CMS_verify(cms, nullptr, store, bio, sink,
+                           CMS_BINARY | CMS_NO_SIGNER_CERT_VERIFY) == 1) {
+                result = PDF_SIGNATURE_ERROR_OKAY;
+            }
+        }
+    }
+    fz_always(ctx) {
+        X509_STORE_free(store);
+        CMS_ContentInfo_free(cms);
+        BIO_free(sink);
+        BIO_free(bio);
+        fz_drop_buffer(ctx, buf);
+    }
+    fz_catch(ctx) { result = PDF_SIGNATURE_ERROR_DIGEST_FAILURE; }
+    return result;
+}
+
+pdf_pkcs7_distinguished_name* verifierSignatory(fz_context* ctx, pdf_pkcs7_verifier*,
+                                                unsigned char* sig, size_t len) {
+    const unsigned char* p = sig;
+    CMS_ContentInfo* cms = d2i_CMS_ContentInfo(nullptr, &p, static_cast<long>(len));
+    if (cms == nullptr) return nullptr;
+
+    pdf_pkcs7_distinguished_name* dn = nullptr;
+    STACK_OF(X509)* certs = CMS_get1_certs(cms);
+    X509* leaf = selectLeafCert(certs);
+    if (leaf != nullptr) {
+        X509_NAME* subject = X509_get_subject_name(leaf);
+        dn = static_cast<pdf_pkcs7_distinguished_name*>(
+            fz_calloc(ctx, 1, sizeof(pdf_pkcs7_distinguished_name)));
+        dn->cn = dupOrNull(ctx, x509NameField(subject, NID_commonName));
+        dn->o = dupOrNull(ctx, x509NameField(subject, NID_organizationName));
+        dn->ou = dupOrNull(ctx, x509NameField(subject, NID_organizationalUnitName));
+        dn->email = dupOrNull(ctx, x509NameField(subject, NID_pkcs9_emailAddress));
+        dn->c = dupOrNull(ctx, x509NameField(subject, NID_countryName));
+    }
+    if (certs != nullptr) sk_X509_pop_free(certs, X509_free);
+    CMS_ContentInfo_free(cms);
+    return dn;
+}
+
+// ---- 签名外观 ------------------------------------------------------------
+
+std::string truncateUtf8(const std::string& text, size_t maxChars) {
+    std::vector<std::uint32_t> cps = utf8Codepoints(text);
+    if (cps.size() <= maxChars) return text;
+    std::string out;
+    for (size_t i = 0; i + 1 < maxChars; ++i) {
+        const std::uint32_t cp = cps[i];
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    out += "…";
+    return out;
+}
+
+// 自己画签名面板：MuPDF 自带的默认外观用的是 Base-14 Helvetica，
+// 中文签字名会变成空白/问号。这里沿用 OCR 文字层那套"非嵌入 UTF16 CJK 字体"，
+// 体积零增量（不嵌字体程序），中文名、原因、位置都能正常显示。
+bool setSignatureAppearance(fz_context* ctx, pdf_document* doc, pdf_annot* widget,
+                            fz_rect rect, const std::string& name, const std::string& when,
+                            const std::string& reason, const std::string& location) {
+    const float w = rect.x1 - rect.x0;
+    const float h = rect.y1 - rect.y0;
+    if (w < 24.0f || h < 14.0f) return false;
+
+    fz_font* font = nullptr;
+    fz_try(ctx) { font = fz_new_cjk_font(ctx, FZ_ADOBE_GB); }
+    fz_catch(ctx) { font = nullptr; }
+    if (font == nullptr) return false;
+
+    pdf_obj* fontRef = nullptr;
+    fz_try(ctx) { fontRef = pdf_add_cjk_font(ctx, doc, font, FZ_ADOBE_GB, 0, 0); }
+    fz_catch(ctx) { fontRef = nullptr; }
+    if (fontRef == nullptr) {
+        fz_drop_font(ctx, font);
+        return false;
+    }
+
+    const float baseSize = std::max(6.0f, std::min(8.5f, h / 7.5f));
+    std::string ops;
+    char head[160] = {0};
+    std::snprintf(head, sizeof(head),
+                  "q 1 1 1 rg 0 0 %.2f %.2f re f 0.55 0.55 0.55 RG 0.7 w "
+                  "0.45 0.45 %.2f %.2f re S Q\n",
+                  w, h, w - 0.9f, h - 0.9f);
+    ops += head;
+
+    auto drawLine = [&ops](float y, float size, const char* fontKey, const std::string& text) {
+        if (text.empty()) return;
+        char lead[128] = {0};
+        std::snprintf(lead, sizeof(lead), "BT /%s %.2f Tf 0 g 1 0 0 1 5.00 %.2f Tm <", fontKey,
+                      size, y);
+        ops += lead;
+        ops += utf16HexOf(text);
+        ops += "> Tj ET\n";
+    };
+
+    // 首行：签字人；随后依次是时间、原因、位置，放不下就截断（外观只是给人看的）。
+    float y = h - baseSize - 4.0f;
+    drawLine(y, baseSize + 0.6f, "PwSig", truncateUtf8(name, 22));
+    y -= baseSize + 2.6f;
+    if (y > 2.0f) drawLine(y, baseSize, "PwSig", when);
+    if (!reason.empty()) {
+        y -= baseSize + 2.0f;
+        if (y > 2.0f) drawLine(y, baseSize, "PwSig", truncateUtf8(reason, 26));
+    }
+    if (!location.empty()) {
+        y -= baseSize + 2.0f;
+        if (y > 2.0f) drawLine(y, baseSize, "PwSig", truncateUtf8(location, 18));
+    }
+
+    pdf_obj* resources = pdf_new_dict(ctx, doc, 1);
+    pdf_obj* fonts = pdf_new_dict(ctx, doc, 1);
+    pdf_dict_puts(ctx, fonts, "PwSig", fontRef);
+    pdf_dict_put_drop(ctx, resources, PDF_NAME(Font), fonts);
+
+    fz_buffer* contents = fz_new_buffer_from_copied_data(
+        ctx, reinterpret_cast<const unsigned char*>(ops.data()), ops.size());
+    const fz_rect bbox = fz_make_rect(0, 0, w, h);
+    pdf_set_annot_appearance(ctx, widget, "N", nullptr, fz_identity, bbox, resources, contents);
+
+    fz_drop_buffer(ctx, contents);
+    pdf_drop_obj(ctx, resources);
+    fz_drop_font(ctx, font);
+    return true;
+}
+
+void putTextKey(fz_context* ctx, pdf_obj* dict, pdf_obj* key, const std::string& value) {
+    if (!value.empty()) pdf_dict_put_text_string(ctx, dict, key, value.c_str());
+}
+
+// 增量写盘：先保证 output 已存在原始字节（MuPDF 的增量写会把 doc 的原始内容
+// 拷贝过来），再把新对象 + 新 xref 追加在后面。旧签名覆盖的字节因此一个都没变。
+void writeSignedDocument(fz_context* ctx, pdf_document* doc, const fs::path& output,
+                         bool incremental) {
+    pdf_write_options opts = pdf_default_write_options;
+    opts.do_incremental = incremental ? 1 : 0;
+    // 签名对象必须是一个独立、未压缩的顶层对象：MuPDF 回填摘要时要按字节偏移
+    // 找 /ByteRange、/Contents、/Filter 这三段，塞进 ObjStm 里就找不到了。
+    opts.do_use_objstms = 0;
+    opts.do_garbage = 0;
+    opts.do_compress = 0;
+    opts.do_encrypt = PDF_ENCRYPT_KEEP;
+#ifdef _WIN32
+    savePdfDocU8(ctx, doc, output, &opts, L"w+b");
+#else
+    pdf_save_document(ctx, doc, fsUtf8(output).c_str(), &opts);
+#endif
+}
+
+// PDF 日期 "D:YYYYMMDDHHmmSS+08'00'" → "YYYY-MM-DD HH:MM:SS"
+std::string formatPdfDate(const std::string& raw) {
+    std::string digits;
+    for (const char c : raw) {
+        if (c >= '0' && c <= '9') digits.push_back(c);
+    }
+    if (digits.size() < 8) return raw;
+    std::string out = digits.substr(0, 4) + "-" + digits.substr(4, 2) + "-" + digits.substr(6, 2);
+    if (digits.size() >= 14) {
+        out += " " + digits.substr(8, 2) + ":" + digits.substr(10, 2) + ":" + digits.substr(12, 2);
+    }
+    return out;
+}
+
+// 读一个签名域 / 控件的全部信息并当场校验。校验失败不抛异常，写进 issue 里。
+SignatureInfo readSignature(fz_context* ctx, PwVerifier* verifier, pdf_annot* widget,
+                            int pageNo, long long fileSize) {
+    SignatureInfo info;
+    info.page = pageNo;
+
+    pdf_obj* obj = pdf_annot_obj(ctx, widget);
+    const char* field = pdf_dict_get_text_string_opt(ctx, obj, PDF_NAME(T));
+    if (field != nullptr) info.fieldName = field;
+
+    pdf_obj* v = pdf_dict_get(ctx, obj, PDF_NAME(V));
+    if (!pdf_is_dict(ctx, v)) return info;                 // 空签名域：还没签
+    if (pdf_dict_get(ctx, v, PDF_NAME(ByteRange)) == nullptr) return info;
+    info.hasSignature = true;
+
+    const char* name = pdf_dict_get_text_string_opt(ctx, v, PDF_NAME(Name));
+    const char* reason = pdf_dict_get_text_string_opt(ctx, v, PDF_NAME(Reason));
+    const char* location = pdf_dict_get_text_string_opt(ctx, v, PDF_NAME(Location));
+    const char* when = pdf_dict_get_text_string_opt(ctx, v, PDF_NAME(M));
+    if (name != nullptr) info.signerName = name;
+    if (reason != nullptr) info.reason = reason;
+    if (location != nullptr) info.location = location;
+    if (when != nullptr) info.signedAt = formatPdfDate(when);
+
+    fz_try(ctx) {
+        const pdf_signature_error digestErr = pdf_check_widget_digest(ctx, &verifier->base, widget);
+        info.digestOk = (digestErr == PDF_SIGNATURE_ERROR_OKAY);
+        if (!info.digestOk) {
+            const char* desc = pdf_signature_error_description(digestErr);
+            info.issue = desc != nullptr ? desc : pw::i18n::t("摘要校验失败");
+        }
+        const pdf_signature_error certErr =
+            pdf_check_widget_certificate(ctx, &verifier->base, widget);
+        info.certificateTrusted = (certErr == PDF_SIGNATURE_ERROR_OKAY);
+        info.selfSigned = (certErr == PDF_SIGNATURE_ERROR_SELF_SIGNED ||
+                           certErr == PDF_SIGNATURE_ERROR_SELF_SIGNED_IN_CHAIN);
+        if (!info.certificateTrusted && !info.selfSigned && info.issue.empty()) {
+            const char* desc = pdf_signature_error_description(certErr);
+            info.issue = desc != nullptr ? desc : pw::i18n::t("证书不受信任");
+        }
+    }
+    fz_catch(ctx) {
+        info.issue = fz_caught_message(ctx);
+    }
+
+    fz_try(ctx) {
+        pdf_pkcs7_distinguished_name* dn =
+            pdf_signature_get_widget_signatory(ctx, &verifier->base, widget);
+        if (dn != nullptr) {
+            if (info.signerName.empty() && dn->cn != nullptr) info.signerName = dn->cn;
+            char* full = pdf_signature_format_distinguished_name(ctx, dn);
+            if (full != nullptr) {
+                info.distinguishedName = full;
+                fz_free(ctx, full);
+            }
+            pdf_signature_drop_distinguished_name(ctx, dn);
+        }
+    }
+    fz_catch(ctx) { fz_rethrow(ctx); }
+
+    // 证书细节（颁发者/序列号/有效期）直接从 /Contents 里的 CMS 取，
+    // 不依赖 verifier 回调里拿不到的字段。
+    size_t contentsLen = 0;
+    const char* contents = pdf_dict_get_string(ctx, v, PDF_NAME(Contents), &contentsLen);
+    if (contents != nullptr && contentsLen > 0) {
+        CertificateInfo ci;
+        if (readCmsSigner(reinterpret_cast<const unsigned char*>(contents), contentsLen, &ci)) {
+            info.issuer = ci.issuer;
+            info.serial = ci.serial;
+            info.certNotAfter = ci.notAfter;
+            info.selfSigned = info.selfSigned || ci.selfSigned;
+            if (info.signerName.empty()) info.signerName = ci.commonName;
+            if (ci.expired && info.issue.empty()) info.issue = pw::i18n::t("签名证书已过期");
+        }
+    }
+
+    pdf_obj* byteRange = pdf_dict_get(ctx, v, PDF_NAME(ByteRange));
+    if (pdf_is_array(ctx, byteRange) && fileSize > 0) {
+        // /ByteRange = [off1 len1 off2 len2 ...]，最后一段的 起点+长度 必须刚好到文件末尾
+        const int n = pdf_array_len(ctx, byteRange);
+        if (n >= 4 && (n % 2) == 0) {
+            const long long start2 = pdf_to_int64(ctx, pdf_array_get(ctx, byteRange, n - 2));
+            const long long len2 = pdf_to_int64(ctx, pdf_array_get(ctx, byteRange, n - 1));
+            info.coversWholeDocument = (start2 >= 0 && len2 >= 0 && start2 + len2 >= fileSize);
+        }
+    }
+    return info;
+}
+
+}  // namespace
+
+bool signatureAvailable(std::string* why) {
+    if (why != nullptr) why->clear();
+    return true;
+}
+
+Result<CertificateInfo> readCertificate(const fs::path& pfxPath, const std::string& password) {
+    if (pfxPath.empty()) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("没有指定证书文件"));
+    }
+    if (!existsLong(pfxPath)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             pw::i18n::t("证书文件不存在: ") + fsUtf8(pfxPath));
+    }
+    EVP_PKEY* key = nullptr;
+    X509* cert = nullptr;
+    STACK_OF(X509)* chain = nullptr;
+    std::string why;
+    if (!loadPfxFile(pfxPath, password, &key, &cert, &chain, &why)) {
+        return Status::error(ErrorCode::InvalidArgument, why);
+    }
+    CertificateInfo info;
+    fillCertificateInfo(cert, &info);
+    EVP_PKEY_free(key);
+    X509_free(cert);
+    if (chain != nullptr) sk_X509_pop_free(chain, X509_free);
+    return info;
+}
+
+Status signPdf(const fs::path& input, const fs::path& output, const SignRequest& request) {
+    std::string why;
+    if (!signatureAvailable(&why)) return Status::error(ErrorCode::BackendMissing, why);
+    if (input.empty() || output.empty()) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("输入或输出路径为空"));
+    }
+    if (!existsLong(input)) {
+        return Status::error(ErrorCode::IoError, pw::i18n::t("文件不存在: ") + fsUtf8(input));
+    }
+    if (!existsLong(request.pfxPath)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             pw::i18n::t("证书文件不存在: ") + fsUtf8(request.pfxPath));
+    }
+    {
+        std::error_code ec;
+        if (fs::exists(output, ec)) {
+            std::error_code sameEc;
+            if (fs::equivalent(input, output, sameEc) && !sameEc) {
+                return Status::error(ErrorCode::InvalidArgument,
+                                     pw::i18n::t("输出不能覆盖源文件，请另存为"));
+            }
+        }
+    }
+
+    EVP_PKEY* key = nullptr;
+    X509* cert = nullptr;
+    STACK_OF(X509)* chain = nullptr;
+    std::string certWhy;
+    if (!loadPfxFile(request.pfxPath, request.pfxPassword, &key, &cert, &chain, &certWhy)) {
+        return Status::error(ErrorCode::InvalidArgument, certWhy);
+    }
+
+    PwCredentials credentials;
+    credentials.key = key;
+    credentials.cert = cert;
+    credentials.chain = chain;
+    {
+        X509_NAME* subject = X509_get_subject_name(cert);
+        credentials.cn = x509NameField(subject, NID_commonName);
+        credentials.org = x509NameField(subject, NID_organizationName);
+        credentials.orgUnit = x509NameField(subject, NID_organizationalUnitName);
+        credentials.email = x509NameField(subject, NID_pkcs9_emailAddress);
+        credentials.country = x509NameField(subject, NID_countryName);
+    }
+    const std::string displayName =
+        request.displayName.empty() ? credentials.cn : request.displayName;
+
+    fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+    if (ctx == nullptr) {
+        freeCredentials(&credentials);
+        return Status::error(ErrorCode::Internal, pw::i18n::t("无法创建 MuPDF 上下文"));
+    }
+    bool registered = false;
+    fz_try(ctx) {
+        fz_register_document_handlers(ctx);
+        registered = true;
+    }
+    fz_catch(ctx) { registered = false; }
+    if (!registered) {
+        fz_drop_context(ctx);
+        freeCredentials(&credentials);
+        return Status::error(ErrorCode::Internal, pw::i18n::t("MuPDF 文档处理器注册失败"));
+    }
+
+    pdf_document* doc = nullptr;
+    pdf_page* page = nullptr;
+    pdf_annot* widget = nullptr;
+    bool savedIncrementally = false;
+    int sigObjectNum = 0;
+    char msg[512] = {0};
+    bool failed = false;
+
+    fz_try(ctx) {
+        doc = openPdfDocU8(ctx, input);
+        if (doc == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, "%s", pw::i18n::t("无法打开源 PDF"));
+
+        fz_document* fzdoc = reinterpret_cast<fz_document*>(doc);
+        if (fz_needs_password(ctx, fzdoc)) {
+            // 加密件的增量写还要处理加密字典和 AES 字符串加密，先明确拒绝，
+            // 免得产出一个"看起来签了、其实验不过"的文件。
+            fz_throw(ctx, FZ_ERROR_GENERIC, "%s",
+                     pw::i18n::t("文档已加密，请先在「加密 / 解密」里去密码再签名"));
+        }
+
+        const int pageCount = pdf_count_pages(ctx, doc);
+        if (pageCount <= 0) fz_throw(ctx, FZ_ERROR_GENERIC, "%s", pw::i18n::t("文档没有页面"));
+        if (request.page < 0 || request.page >= pageCount) {
+            fz_throw(ctx, FZ_ERROR_GENERIC, "%s", pw::i18n::t("页码超出范围"));
+        }
+
+        // 已有签名必须走增量追加，否则重排整个文件会让旧签名的字节范围失效。
+        // 没有签名时走完整重写：MuPDF 1.26 的"增量 + 签名回填"在写盘时
+        // 会再切一个 xref 段，/ByteRange 末尾长度会算成负数，产出的签名验不过。
+        const bool appendToExisting = pdf_count_signatures(ctx, doc) > 0;
+        savedIncrementally = appendToExisting;
+
+        page = pdf_load_page(ctx, doc, request.page);
+        if (page == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, "%s", pw::i18n::t("读取页面失败"));
+
+        char fieldName[64] = {0};
+        pdf_create_field_name(ctx, doc, "Signature", fieldName, sizeof(fieldName));
+        widget = pdf_create_signature_widget(ctx, page, fieldName);
+        if (widget == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, "%s", pw::i18n::t("创建签名域失败"));
+
+        pdf_set_annot_language(ctx, widget,
+                               fz_text_language_from_string(
+                                   pw::i18n::effective() == pw::i18n::Lang::En ? "en" : "zh-Hans"));
+
+        // 显示空间（左上原点、y 向下）→ 页面用户空间；
+        // 位置为 Invisible 时不生成外观（空矩形）。
+        fz_rect userRect = fz_empty_rect;
+        RectD where = request.rect;
+        if (request.placement != SignaturePlacement::Custom &&
+            request.placement != SignaturePlacement::Invisible) {
+            // 按角放：拿页面显示空间的边界算，页面多大都能贴边
+            pdf_obj* pageObj = pdf_lookup_page_obj(ctx, doc, request.page);
+            const PageTransform t = pageTransform(ctx, pageObj);
+            const double w = std::max(24.0, request.width);
+            const double h = std::max(14.0, request.height);
+            const double m = std::max(0.0, request.margin);
+            const bool right = request.placement == SignaturePlacement::BottomRight ||
+                               request.placement == SignaturePlacement::TopRight;
+            const bool top = request.placement == SignaturePlacement::TopLeft ||
+                             request.placement == SignaturePlacement::TopRight;
+            where.x0 = right ? t.dispbox.x1 - m - w : t.dispbox.x0 + m;
+            where.y0 = top ? t.dispbox.y0 + m : t.dispbox.y1 - m - h;
+            where.x1 = where.x0 + w;
+            where.y1 = where.y0 + h;
+        }
+        if (request.placement != SignaturePlacement::Invisible && !where.empty()) {
+            pdf_obj* pageObj = pdf_lookup_page_obj(ctx, doc, request.page);
+            const PageTransform transform = pageTransform(ctx, pageObj);
+            userRect = rectToUser(transform, where);
+            if (userRect.x1 - userRect.x0 < 24.0f || userRect.y1 - userRect.y0 < 14.0f) {
+                fz_throw(ctx, FZ_ERROR_GENERIC, "%s", pw::i18n::t("签名区域太小"));
+            }
+        }
+        pdf_set_annot_rect(ctx, widget, userRect);
+
+        // 签名时间：/M 和外观都用本地时间，让签字人和阅读器看到的一致
+        char whenText[40] = {0};
+        char pdfDate[32] = {0};
+        {
+            const std::time_t now = std::time(nullptr);
+            std::tm localTm {};
+#ifdef _WIN32
+            localtime_s(&localTm, &now);
+#else
+            localtime_r(&now, &localTm);
+#endif
+            std::snprintf(whenText, sizeof(whenText), "%04d-%02d-%02d %02d:%02d",
+                          localTm.tm_year + 1900, localTm.tm_mon + 1, localTm.tm_mday,
+                          localTm.tm_hour, localTm.tm_min);
+            std::snprintf(pdfDate, sizeof(pdfDate), "D:%04d%02d%02d%02d%02d%02d",
+                          localTm.tm_year + 1900, localTm.tm_mon + 1, localTm.tm_mday,
+                          localTm.tm_hour, localTm.tm_min, localTm.tm_sec);
+        }
+
+        // 中文签字名用自绘外观；失败也不影响签名本身（只是没那块面板）
+        if (!fz_is_empty_rect(userRect)) {
+            fz_try(ctx) {
+                setSignatureAppearance(ctx, doc, widget, userRect, displayName, whenText,
+                                       request.reason, request.location);
+            }
+            fz_catch(ctx) { /* 外观是装饰，失败就算了 */ }
+        }
+
+        // 签名值字典。/ByteRange 先写四个 10 位的占位数字，落盘后按同样的
+        // 位数覆盖成真实偏移：长度不变，才敢在文件里原地改。
+        pdf_obj* sigValue = pdf_new_dict(ctx, doc, 10);
+        pdf_dict_put(ctx, sigValue, PDF_NAME(Type), PDF_NAME(Sig));
+        pdf_dict_put(ctx, sigValue, PDF_NAME(Filter), PDF_NAME(Adobe_PPKLite));
+        pdf_dict_put(ctx, sigValue, PDF_NAME(SubFilter), PDF_NAME(adbe_pkcs7_detached));
+        putTextKey(ctx, sigValue, PDF_NAME(Name), displayName);
+        putTextKey(ctx, sigValue, PDF_NAME(Reason), request.reason);
+        putTextKey(ctx, sigValue, PDF_NAME(Location), request.location);
+        putTextKey(ctx, sigValue, PDF_NAME(ContactInfo), request.contactInfo);
+        pdf_dict_put_text_string(ctx, sigValue, PDF_NAME(M), pdfDate);
+        {
+            pdf_obj* byteRange = pdf_new_array(ctx, doc, 4);
+            for (int i = 0; i < 4; ++i) pdf_array_push_int(ctx, byteRange, 1000000000LL);
+            pdf_dict_put_drop(ctx, sigValue, PDF_NAME(ByteRange), byteRange);
+            // 8KB 预留：RSA-2048 + 一张证书约 1.2KB，4096 位加中间证书也放得下
+            std::vector<unsigned char> reserve(kSignatureReserve, 0);
+            pdf_dict_put_drop(ctx, sigValue, PDF_NAME(Contents),
+                              pdf_new_string(ctx, reinterpret_cast<const char*>(reserve.data()),
+                                             reserve.size()));
+        }
+
+        // pdf_new_dict 只是内存里的直接对象，要先登记进 xref 才有对象号；
+        // 有了对象号，/V 和 DocMDP 的 /Perms 才能指回它。
+        // 用 pdf_add_object（保留我们的引用），后面还要往字典里补 /Reference。
+        pdf_obj* sigRef = pdf_add_object(ctx, doc, sigValue);
+        const int sigNum = pdf_to_num(ctx, sigRef);
+        if (sigNum <= 0) fz_throw(ctx, FZ_ERROR_GENERIC, "%s", pw::i18n::t("创建签名值对象失败"));
+        if (sigNum > 0 && request.certify) {
+            // 认证签名：P=1 表示签完之后不允许任何改动
+            pdf_obj* references = pdf_dict_put_array(ctx, sigValue, PDF_NAME(Reference), 1);
+            pdf_obj* ref = pdf_array_push_dict(ctx, references, 4);
+            pdf_obj* params = pdf_dict_put_dict(ctx, ref, PDF_NAME(TransformParams), 3);
+            pdf_dict_put_int(ctx, params, PDF_NAME(P), 1);
+            pdf_dict_put_name(ctx, params, PDF_NAME(V), "1.2");
+            pdf_obj* root = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Root));
+            pdf_obj* perms = pdf_dict_get(ctx, root, PDF_NAME(Perms));
+            if (!pdf_is_dict(ctx, perms)) perms = pdf_dict_put_dict(ctx, root, PDF_NAME(Perms), 1);
+            pdf_dict_put_drop(ctx, perms, PDF_NAME(DocMDP),
+                              pdf_new_indirect(ctx, doc, sigNum, 0));
+        }
+
+        // 挂到控件上，并打开 AcroForm /SigFlags（Sigexist|AppendOnly），
+        // 阅读器才会把这个域当签名域处理。
+        pdf_obj* widgetObj = pdf_annot_obj(ctx, widget);
+        pdf_dict_put(ctx, widgetObj, PDF_NAME(V), sigRef);
+        {
+            pdf_obj* root = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Root));
+            pdf_obj* form = pdf_dict_get(ctx, root, PDF_NAME(AcroForm));
+            if (!pdf_is_dict(ctx, form)) {
+                form = pdf_dict_put_dict(ctx, root, PDF_NAME(AcroForm), 1);
+            }
+            const int sigFlags = pdf_dict_get_int(ctx, form, PDF_NAME(SigFlags));
+            pdf_dict_put_int(ctx, form, PDF_NAME(SigFlags), sigFlags | 3);
+        }
+        sigObjectNum = sigNum;
+        pdf_drop_obj(ctx, sigRef);
+        pdf_drop_obj(ctx, sigValue);
+
+        writeSignedDocument(ctx, doc, output, savedIncrementally);
+    }
+    fz_catch(ctx) {
+        failed = true;
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+    }
+
+    if (widget != nullptr) pdf_drop_widget(ctx, widget);
+    if (page != nullptr) pdf_drop_page(ctx, page);
+    if (doc != nullptr) pdf_drop_document(ctx, doc);
+    fz_drop_context(ctx);
+
+    // 文件已经落盘，再按真实字节偏移回填 /ByteRange 和 /Contents
+    if (!failed && sigObjectNum > 0) {
+        std::string sealWhy;
+        if (!sealSignatureObject(output, sigObjectNum, credentials, &sealWhy)) {
+            failed = true;
+            std::snprintf(msg, sizeof(msg), "%s", sealWhy.c_str());
+        }
+    }
+    freeCredentials(&credentials);
+
+    if (failed) {
+        // 半个文件比没有更糟：失败就把残留的清掉
+        std::error_code ec;
+        fs::remove(output, ec);
+        return Status::error(ErrorCode::IoError, msg[0] != '\0' ? msg : "sign failed");
+    }
+    return Status::success();
+}
+
+Result<std::vector<SignatureInfo>> verifySignatures(const fs::path& input,
+                                                    const std::string& password) {
+    std::string why;
+    if (!signatureAvailable(&why)) return Status::error(ErrorCode::BackendMissing, why);
+    if (input.empty()) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("输入路径为空"));
+    }
+    if (!existsLong(input)) {
+        return Status::error(ErrorCode::IoError, pw::i18n::t("文件不存在: ") + fsUtf8(input));
+    }
+
+    long long fileSize = -1;
+    {
+        std::error_code ec;
+        const auto size = fs::file_size(input, ec);
+        if (!ec) fileSize = static_cast<long long>(size);
+    }
+
+    fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+    if (ctx == nullptr) return Status::error(ErrorCode::Internal, pw::i18n::t("无法创建 MuPDF 上下文"));
+    bool registered = false;
+    fz_try(ctx) {
+        fz_register_document_handlers(ctx);
+        registered = true;
+    }
+    fz_catch(ctx) { registered = false; }
+    if (!registered) {
+        fz_drop_context(ctx);
+        return Status::error(ErrorCode::Internal, pw::i18n::t("MuPDF 文档处理器注册失败"));
+    }
+
+    auto* verifier = new PwVerifier();
+    verifier->base.drop = verifierDrop;
+    verifier->base.check_certificate = verifierCheckCertificate;
+    verifier->base.check_digest = verifierCheckDigest;
+    verifier->base.get_signatory = verifierSignatory;
+
+    std::vector<SignatureInfo> out;
+    pdf_document* doc = nullptr;
+    char msg[512] = {0};
+    bool failed = false;
+
+    fz_try(ctx) {
+        doc = openPdfForEdit(ctx, input, password);
+        const int pageCount = pdf_count_pages(ctx, doc);
+        for (int i = 0; i < pageCount; ++i) {
+            pdf_page* page = pdf_load_page(ctx, doc, i);
+            if (page == nullptr) continue;
+            pdf_annot* widget = pdf_first_widget(ctx, page);
+            while (widget != nullptr) {
+                pdf_obj* obj = pdf_annot_obj(ctx, widget);
+                if (pdf_dict_get_inheritable(ctx, obj, PDF_NAME(FT)) == PDF_NAME(Sig)) {
+                    out.push_back(readSignature(ctx, verifier, widget, i + 1, fileSize));
+                }
+                widget = pdf_next_widget(ctx, widget);
+            }
+            pdf_drop_page(ctx, page);
+        }
+    }
+    fz_catch(ctx) {
+        failed = true;
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+    }
+
+    if (doc != nullptr) pdf_drop_document(ctx, doc);
+    fz_drop_context(ctx);
+    verifierDrop(nullptr, &verifier->base);
+
+    if (failed) return Status::error(ErrorCode::IoError, msg);
+    return out;
+}
+
+#endif  // PDFWORD_HAVE_OPENSSL
 
 }  // namespace pw
 

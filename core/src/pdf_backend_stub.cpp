@@ -142,6 +142,10 @@ public:
     Result<std::string> textInRect(const fs::path&, int, const RectD&, const std::string&) override {
         return Status::error(ErrorCode::BackendMissing, unavailableReason());
     }
+    Status stampImage(const fs::path&, const fs::path&, const ImageStampSpec&,
+                      const std::string&) override {
+        return Status::error(ErrorCode::BackendMissing, unavailableReason());
+    }
 };
 
 }  // namespace

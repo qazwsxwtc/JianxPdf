@@ -2,18 +2,86 @@
 
 #include <functional>
 
+#include <QCursor>
+#include <QDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QLabel>
+#include <QMainWindow>
+#include <QMessageBox>
 #include <QObject>
 #include <QProgressBar>
+#include <QStatusBar>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
+#include <QToolTip>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "I18nUi.h"
+#include "PdfViewWidget.h"
 #include "pdfword/redact.hpp"
 #include "pdfword/result.hpp"
+
+// ---------------------------------------------------------------------------
+// 「在预览里框选」的进入/退出（批注 / 超链接 / 替换图片 / 手写签名共用）。
+//
+// 这些窗口都是用 exec() 开的模态窗口：模态期间主窗口收不到鼠标，
+// 预览也被窗口本身挡住，用户根本拖不了框。Qt 判断"是否被模态挡住"看的是
+// 模态窗口**是否可见**，所以这里先把自己 hide() 起来，主窗口立刻可交互，
+// 拖完框再由 rectSelected 槽把窗口 show 回来。
+// ---------------------------------------------------------------------------
+inline void enterPickMode(QDialog* dlg, PdfViewWidget* viewer, bool* picking, const QString& source) {
+    if (viewer == nullptr || viewer->currentPath().isEmpty()) {
+        QMessageBox::information(dlg, TR("没有预览"),
+                                 TR("先在主窗口预览这个 PDF，再回来点框选。"));
+        return;
+    }
+    // 预览里必须是同一个文件，否则框出来的坐标会落到别的页面上
+    const QString shown = QFileInfo(viewer->currentPath()).canonicalFilePath();
+    const QString wanted = QFileInfo(source).canonicalFilePath();
+    if (!shown.isEmpty() && !wanted.isEmpty() && shown != wanted) {
+        QMessageBox::information(
+            dlg, TR("预览的不是这个文件"),
+            TR("正在编辑：%1\n预览里打开的是：%2\n\n先在主窗口打开要编辑的文件，再来框选。")
+                .arg(source, viewer->currentPath()));
+        return;
+    }
+    *picking = true;
+    viewer->setSelectMode(true);
+
+    QWidget* main = dlg->parentWidget() != nullptr ? dlg->parentWidget()->window() : nullptr;
+    dlg->hide();
+    if (main != nullptr) {
+        main->raise();
+        main->activateWindow();
+        if (auto* mw = qobject_cast<QMainWindow*>(main)) {
+            mw->statusBar()->showMessage(
+                TR("框选中：在预览上按住左键拖一个框，松手后自动回到窗口（30 秒不拖框会自动返回）"),
+                3000);
+        }
+    }
+    QToolTip::showText(QCursor::pos(),
+                       TR("在预览区按住左键拖一个框，松开后自动回到这个窗口"), main);
+
+    // 兜底：窗口藏着又没有框选时，不能让它一直不回来
+    QTimer::singleShot(30000, dlg, [dlg, viewer, picking]() {
+        if (!*picking) return;
+        *picking = false;
+        viewer->setSelectMode(false);
+        dlg->show();
+        dlg->raise();
+        dlg->activateWindow();
+    });
+}
+
+inline void finishPickMode(QDialog* dlg, PdfViewWidget* viewer, bool* picking) {
+    *picking = false;
+    if (viewer != nullptr) viewer->setSelectMode(false);
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
 
 // 转换类窗口可入列的文档扩展名（小写、不带点）。批量转换与「转换」窗口共用一份，
 // 免得两处过滤器各写一套、拖入时一边收一边不收。

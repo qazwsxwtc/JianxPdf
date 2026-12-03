@@ -25,6 +25,11 @@
 
 依赖只能从上往下走。`core` 里出现 `#include <Q...>` 就是违规——这是整个方案能换 web 壳的前提。
 
+数字签名是 core 里唯一**不经 `IPdfBackend`** 的能力：它不操作"页面"，而是操作"整个文件的字节"，
+所以放在 `core/include/pdfword/signature.hpp` 的四个自由函数里（`signatureAvailable` /
+`readCertificate` / `signPdf` / `verifySignatures`），实现落在 `pdf_backend_mupdf.cpp` 末尾，
+由 `PDFWORD_HAVE_OPENSSL` 控制；没编 OpenSSL 时 `pdf_sign_stub.cpp` 返回 `BackendMissing`。
+
 ## 关键决策与取舍
 
 ### 1. PDF 能力为什么做成 `IPdfBackend` 抽象而不是直接调 MuPDF
@@ -190,8 +195,8 @@ IPdfBackend::ocr()        <- 渲染 → 识别 → 写回文字层 / 导出 txt�
 
 ```
 edit.hpp（纯数据类型）       <- AnnotSpec / LinkSpec / FormField / FieldSpec / TextHit / ReplaceOptions
-IPdfBackend 的 10 个方法      <- annotate / addLink / formFields / fillForm / createForm /
-                                  findText / replaceText / replaceImage /
+IPdfBackend 的 11 个方法      <- annotate / addLink / formFields / fillForm / createForm /
+                                  findText / replaceText / replaceImage / stampImage /
                                   outline / setOutline
 PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换算的入口
 ```
@@ -208,6 +213,12 @@ PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换�
   （Redact 注释确实被识别并被删除，但原文仍能被 search 到，判断文字藏在嵌套 Form 里没被实例化）。
   于是 `replaceText` / `replaceImage` 统一改成"白底矩形覆盖 + 可选重写"：
   先 `1 1 1 rg … re f` 盖掉原区域（左右各 1pt、只向下 2pt），再压新文字或新图。
+- **贴签名图是追加式的**（`stampImage`）：不铺白底、不碰原文，只往 `/Contents` 末尾追一段
+  `q … cm /PwSignImg Do Q`（前垫 `q`、后收 `Q`，防原内容未闭合的 q 把 CTM 带歪）。
+  落位不写矩形而是写 `cm`：按等比算出图片实际占的显示空间矩形 → 需要旋转就把左上/右上/左下
+  三个角绕选框中心转 → 再乘 `inv(pageCtm)` 换成用户空间，组成 `a b c d e f`。
+  这样 `/Rotate`、`CropBox` 偏移都不用特殊处理；PNG 的 alpha 由 `pdf_add_image` 生成 `/SMask` 保留，
+  半透明走独立的 `/ExtGState`（`/ca`），不会覆盖页面原有的透明度设置。
 - **重写文字用两套字体**：拉丁字母走 base14 `/Helv`（`fz_new_base14_font` +
   `pdf_add_simple_font`，字宽真实、不进字库），汉字走 `pdf_add_cjk_font` 的非嵌入字体（一字 1em）。
   只用 CJK 字体时 ASCII 也按全角推进，`BOOK` 会溢出命中框、压到右边 `records` 上（实测过）。
@@ -311,6 +322,53 @@ IPdfBackend              <- outline(in, password) / setOutline(in, out, items, p
 （`pw_pdf_outline` 出）与 `level:page:title` 字符串（前两个冒号切，标题里可以有冒号），
 UI 直接把树 ↔ 顺序表互转（`collectBookmarks()` 递归拍平、`rebuildBookmarkTree()` 用
 `chain[k]` 记住每层"最近节点"再挂子项）。
+
+## 数字签名：为什么不用 MuPDF 现成的 `pdf_sign_signature`
+
+```
+signature.hpp        <- SignRequest / SignatureInfo / CertificateInfo，四个自由函数
+pdf_backend_mupdf.cpp<- 建域 → 建 /V → 落盘 → 按字节偏移回填 /ByteRange + /Contents → CMS 签名
+OpenSSL              <- d2i_PKCS12 读证书、CMS_sign 出 detached PKCS#7、CMS_verify 验摘要
+```
+
+MuPDF 1.26.10 的 `form.h` 导出了整套签名 API（`pdf_sign_signature` / `pdf_signature_set_value`
+/ `pdf_create_signature_widget`），看起来直接能用，但它在本项目的场景下会算错 `/ByteRange`：
+
+- `pdf_signature_set_value` 把签名记进 `xref->unsaved_sigs`，保存时
+  `pdf_begin_operation` 会为"最新 xref 段里已有未保存签名"再切一个新段，
+  `complete_signatures` 于是拿到未初始化的 `xref->end_ofs`。
+- 实测产物：增量保存得到 `/ByteRange[0 62713 79099 -16470]`（负长度），完整重写得到
+  `/ByteRange[0 45316 61702 140713754542298]`（1.4e14），保存阶段直接报
+  `length of signature byte range negative`（`pdf-form.c:1391`）。
+
+所以现在这条路是**自己控制字节**：
+
+1. 建签名域（`pdf_create_field_name` + `pdf_create_signature_widget`）、自绘外观
+   （非嵌入 CJK 字体 `/PwSig` + `<UTF16HEX> Tj`，中文签字名不会变方框）。
+2. 自己建 `/V` 字典：`/Type /Sig`、`/Filter /Adobe.PPKLite`、
+   `/SubFilter /adbe.pkcs7.detached`、`/ByteRange` 四个 **10 位定宽占位整数**、
+   `/Contents` 8 KB 全零字符串。**必须** `pdf_add_object(ctx, doc, dict)` 登记进 xref
+   拿到对象号（`pdf_new_dict` 只给直接对象，`pdf_to_num` 返回 0，`/V` 会写成 `0 0 R`）。
+3. `pdf_write_document` 落盘（已有签名的文档走 `do_incremental`）。
+4. 把整份文件读进内存，定位 `\n<num> 0 obj … endobj`，在对象里找 `/Contents` → `<` →
+   十六进制串 → `>`，反查前面的 `/ByteRange`，按原宽度把四个真值覆盖进去；
+   **先写 `/ByteRange` 再算摘要**（占位数字也在这四个数字区间里，顺序反了摘要就对不上）。
+5. 摘要覆盖 `[0, '<')` + `('>'+1, EOF)`（尖括号本身不算），`CMS_sign` 出 DER，
+   转大写十六进制覆盖 `/Contents`，剩余补 `0`，整文件 `truncate` 重写，长度不变。
+
+其余踩过的坑：
+
+- **不能用 `d2i_PKCS12_fp` / `i2d_PKCS12_fp`**：Windows 下这些 `FILE*` BIO 要求宿主导出
+  `OPENSSL_Applink`，否则进程直接打印 `OPENSSL_Uplink: no OPENSSL_Applink` 然后 abort。
+  现在统一 `std::ifstream` 读进内存再 `d2i_PKCS12`。
+- **不能靠 `CMS_get0_signers` 找签名者证书**：签名者标识若是 `subjectKeyIdentifier`，
+  它匹配不到证书、返回空栈，校验会得到 `No certificate.`。改成 `CMS_get1_certs` +
+  "谁不是别人证书的签发者，谁就是叶子"。
+- 校验侧的 verifier 是自写的三个回调（`check_certificate` 走 `X509_verify_cert` + 默认信任库，
+  自签单独映射成 `SELF_SIGNED`；`check_digest` 用 `CMS_verify(..., CMS_BINARY |
+  CMS_NO_SIGNER_CERT_VERIFY)`；`get_signatory` 填 DN），`coversWholeDocument` 用
+  `/ByteRange` 最后一段的"起点 + 长度 ≥ 文件长度"判断，不能把四段长度相加（那段空隙是
+  `/Contents`，本来就不在摘要里）。
 
 ## 编辑窗口为什么不用 exec()
 

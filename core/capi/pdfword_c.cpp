@@ -824,6 +824,26 @@ int pw_pdf_replace_image(pw_context* ctx, const char* path, const char* output, 
     return st.ok() ? 0 : fail(ctx, st);
 }
 
+int pw_pdf_stamp_image(pw_context* ctx, const char* path, const char* output, int page_index,
+                       double x0, double y0, double x1, double y1, const char* image,
+                       int keep_aspect, double opacity, double rotate_deg) {
+    if (ctx == nullptr || path == nullptr || output == nullptr || image == nullptr) return 1;
+
+    ImageStampSpec spec;
+    spec.page = page_index;
+    spec.rect.x0 = x0;
+    spec.rect.y0 = y0;
+    spec.rect.x1 = x1;
+    spec.rect.y1 = y1;
+    spec.imagePath = fsPath(image);
+    spec.keepAspect = keep_aspect != 0;
+    spec.opacity = opacity;
+    spec.rotateDeg = rotate_deg;
+    Status st = ctx->converter->pdfBackend()->stampImage(fsPath(path), fsPath(output), spec,
+                                                         ctx->pdfPassword);
+    return st.ok() ? 0 : fail(ctx, st);
+}
+
 int pw_pdf_replace_text_at(pw_context* ctx, const char* path, const char* output, int page_index,
                            double x0, double y0, double x1, double y1, const char* text,
                            int delete_only) {

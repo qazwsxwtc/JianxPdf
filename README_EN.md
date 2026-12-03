@@ -25,7 +25,7 @@ pdfword/
 │   └── capi/               stable C ABI (pdfword.dll), the web shell's entry point
 ├── ui/            Qt 6 Widgets: dockable file panel + PDF preview + menu-based tools (calls core only)
 │   └── resources/           logo (pdftoolkit.png / .ico) + icons.qrc + pdftoolkit.rc
-├── cli/           command line: doctor / convert / info / text / render / merge / split / watermark / imgwatermark / ocr / outline / set-outline
+├── cli/           command line: doctor / convert / info / text / render / merge / split / watermark / imgwatermark / ocr / outline / set-outline / sign / verify
 ├── tests/         smoke tests (no external dependencies, runnable via ctest)
 ├── cmake/         FindMuPDF.cmake
 ├── config/        pdfword.ini template (all external dependency paths are injected here)
@@ -120,6 +120,17 @@ pwsh -File scripts\vcpkg-mirror.ps1 -Packages libmupdf:x64-windows
 
 vcpkg's `x64-windows` is the dynamic triple: dependent DLLs (harfbuzz, freetype, jpeg62, openjp2,
 z, bz2 …) are copied next to the exe during the build, no manual steps needed.
+
+**Digital signatures need OpenSSL** (vcpkg's `openssl` port; `libcrypto-3-x64.dll` is copied next to
+the exe as well):
+
+```powershell
+D:\vcpkg\vcpkg.exe install openssl:x64-windows
+```
+
+`core/CMakeLists.txt` runs `find_package(OpenSSL COMPONENTS Crypto)` itself; when found it defines
+`PDFWORD_HAVE_OPENSSL`, links it in, and prints `-- 签名: 使用 OpenSSL 3.x.x` during configure.
+Without it, signing degrades to `BackendMissing` and every other PDF feature keeps working.
 
 ### OCR engine build prerequisite (Windows built-in OCR)
 
@@ -417,7 +428,7 @@ selects it first):
 | --- | --- | --- |
 | File(&F) | Add files… / Remove selected / Clear list ‖ Print… (`Ctrl+P`) / Exit | Add files to the pending list (PDF, docx, doc, odt, rtf, txt, xlsx, pptx); “Print…” opens the print window (printer capabilities + live preview) |
 | Convert(&C) | Start conversion… (`Ctrl+Enter`) | First shows the **target format dialog**: file list + `pdf` / `docx` choice + output directory (empty = next to the source) + PDF password; only after confirming are jobs queued |
-| PDF Tools(&P) | Merge PDFs… / Split PDF… / Extract pages… / Page editor… ‖ Metadata… / Encrypt / Decrypt… / Compress… / Watermark… / Images to PDF… / OCR text recognition… (the first four are page-level, the six after the separator are document-level, each opens its own window) | See the table below |
+| PDF Tools(&P) | Merge PDFs… / Split PDF… / Extract pages… / Page editor… ‖ Metadata… / Encrypt / Decrypt… / Digital signature… / Handwritten signature… / Compress… / Watermark… / Images to PDF… / OCR text recognition… (the first four are page-level, the nine after the separator are document-level, each opens its own window) | See the table below |
 | Edit & Annotate(&E) | Edit text & images… / Annotations… / Add hyperlink… / Find & replace… / Forms… | See "Edit & Annotate menu items" below |
 | View(&V) | **Two-level submenus**: `File list ▸` (show / hide ‖ left / right) + `Log window ▸` (show / hide) + `Bookmarks ▸` (show / hide) + `Zoom ▸` (zoom in / zoom out ‖ fit width / fit window / actual size 100%) | Panel visibility and dock side (you can also drag the panel out into a floating window); log visibility; bookmark panel visibility; zoom and fit |
 | Help(&H) | Capability report | Shows backend / LibreOffice / OCR diagnostics (the LibreOffice version comes from the cache; before the first conversion it says "not detected") |
@@ -434,6 +445,8 @@ selects it first):
 | `Page editor…` | Delete / move up, down, to top, to bottom / rotate / crop / insert blank page / insert pages from another PDF, then `Save as…` |
 | `Metadata…` | Standalone window: title / author / subject / keywords; "Read current" fills in the existing values, "Write and save as…" produces `_元数据.pdf` |
 | `Encrypt / Decrypt…` | Standalone window: AES-128 encryption (open password + owner password + four permission bits for print/copy/modify/annotate); decryption reads the "open password" field and saves `_解密.pdf` |
+| `Digital signature…` | Standalone window: `.pfx/.p12` certificate + password → "Read certificate" shows subject / issuer / serial / validity; signer name, reason, location, contact; page + one of four corners (or an invisible signature); optional certifying signature (`/Perms /DocMDP`); output defaults to `_已签名.pdf`; "Verify signatures" lists every signature with digest / trust / coverage verdicts |
+| `Handwritten signature…` | Standalone window: handwriting pad (undo / clear / ink colour and pen width) or an imported signature image (white background keyed out); click "Select on the preview…" on the selection row and drag a box on the page to place it; aspect-fit or stretch, opacity, rotation, saved as a new PDF |
 | `Compress…` | Standalone window: shows the source size, one-click "Compress and save as…" (font subsetting + stream compression + garbage collection), then the same window shows before → after |
 | `Watermark…` | Standalone window with **text and image tabs**, shared opacity (0.02–1.00, text default 0.15): the text tab takes the content (default "内部资料") + a **position drop-down (12 options, default top-left)**; the image tab takes PNG/JPG/BMP/TIFF + width as a fraction of the page width (0.05–1.00, default 0.30) + "tile grid" (spacing = 1.6× the watermark width). "Add watermark and save as…" writes `_水印.pdf` |
 | `Images to PDF…` | Standalone window: a list of images (order = page order) + add/remove + "scale proportionally into A4", producing one PDF |
@@ -453,7 +466,8 @@ All five windows are **modeless** (`show()`, not `exec()`): while they are open 
 responds and the preview still scrolls, so input is never swallowed by a modal loop (which is exactly
 what caused the earlier "clicking does nothing" problem). Only one editing window exists at a time.
 
-The four windows that need a position (annotations / hyperlink / replace image / create form) all have
+The five windows that need a position (annotations / hyperlink / replace image / create form, plus the
+handwritten signature window under PDF Tools) all have
 a "select a rectangle in the preview" button: clicking it **folds the editing window away first**
 (it is modal, so leaving it up would cover the preview) and the main window becomes usable; the
 preview enters selection mode (cross cursor), you drag with the left button, and on release the page
@@ -638,6 +652,117 @@ How it works:
 - With no printer installed, the window says so (and points at Windows settings), **Print** is
   disabled, and no empty job is submitted.
 
+### Digital signatures (PKCS#7 / CMS)
+
+`PDF Tools → Digital signature…`. Appends a **standard digital signature**
+(`/SubFilter /adbe.pkcs7.detached`) that Acrobat, Foxit and browser PDF viewers show as a valid
+signature.
+
+You need a certificate first: on Windows export one from `certmgr.msc`
+(Current User → Personal → Certificates → right-click → All Tasks → Export) as **.pfx / .p12**;
+the password you set there is the “certificate password” the window asks for. A self-signed test
+certificate signs fine — other machines will show “certificate not trusted”, but the
+**document is unmodified** verdict still holds.
+
+| Field | Meaning |
+| --- | --- |
+| Certificate / password / `Read certificate` | Show subject, issuer, serial, validity and key size before you sign |
+| Signer name | `/Name`; empty = certificate CN |
+| Reason / location / contact | `/Reason`, `/Location`, `/ContactInfo`, visible in the reader's signature panel |
+| Page + placement | One of four corners, or “invisible signature” (190×62 pt, 16 pt from the edge) |
+| Certifying signature | Turns on `DocMDP` (`/P 1`): the document is locked after signing, any later change is reported as “document modified”. Good for contracts; skip it when the form still needs filling |
+| Output | Defaults to `name_Signed.pdf`, **always a new file** — overwriting the source is refused |
+| `Verify signatures` | Lists every signature field: digest verdict, certificate trust, whether it still covers the whole file, and the concrete issue |
+
+Implementation notes (`core/src/pdf_backend_mupdf.cpp`, the “数字签名” block at the end):
+
+- The signature value is detached CMS (OpenSSL `CMS_sign`, SHA-256, signer certificate embedded);
+  only the DER goes into `/Contents`, and the digest covers the two spans in `/ByteRange` — so
+  **not a single byte may change after signing**.
+- `/Contents` reserves 8 KB; after saving, the four 10-digit `/ByteRange` placeholders and the hex
+  `/Contents` are patched in place at their real byte offsets, keeping the length unchanged. MuPDF's
+  `pdf_sign_signature` is deliberately not used: with an unsaved signature in an incremental
+  section it computes the trailing `/ByteRange` length as negative or astronomically large.
+- The signature dictionary, `/V`, `/AcroForm /SigFlags` and the appearance (a self-drawn panel using
+  a non-embedded CJK font for Chinese names) are all built here. Signing an already-signed file
+  appends an **incremental update**, so earlier signatures stay valid but no longer cover the file.
+- Verification uses a hand-written verifier (`check_certificate` / `check_digest` /
+  `get_signatory`); chains go through OpenSSL's default trust store and self-signed certificates are
+  reported separately instead of being treated as broken.
+
+Known limits (surfaced in the UI/CLI, never silent):
+
+- **Encrypted documents must be decrypted first**; the file is not re-encrypted after signing.
+- Only **.pfx / .p12 files**; the Windows certificate store is not read directly (export it first).
+- A very long chain (DER > 8 KB) reports “signature exceeds the reserved /Contents space”.
+- Timestamps (`/ETSI.CAdES.detached` + TSA) and LTV are not implemented — this is baseline B-B.
+
+CLI equivalent:
+
+```powershell
+# Sign (defaults to the bottom-right corner; --corner br|bl|tr|tl switches corners)
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 `
+    --name "Zhang San" --reason "Approved" --location "Wuhan" --page 1 --corner br --certify
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --invisible      # sign, no panel
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --rect "40,700,230,762"
+.\build\mupdf\bin\pdfword_cli.exe verify signed.pdf                                   # exit code 3 if any check fails
+```
+
+Signing depends on OpenSSL: the configure step prints `-- 签名: 使用 OpenSSL 3.x.x` when it is
+found. Without it the entry stays visible but the window/CLI says this build cannot sign; the
+MuPDF-less stub build returns `BackendMissing` instead of pretending to succeed.
+
+### Handwritten signatures (signature image placement)
+
+`PDF Tools → Handwritten signature…` (right next to "Digital signature…"). This is a **visual signature**: a handwritten stroke
+(or a photo of one) is placed as an image at a chosen spot on the page — contract sign-off blocks,
+approval sheets, stamped quotations. It is *not* the digital signature above: the digital one locks
+the file bytes with a certificate and can be verified by readers, while this one is just a graphic
+object on the page, so edits go undetected. For legal weight, use both (place the image, then sign
+with a certificate).
+
+| Source | Notes |
+| --- | --- |
+| Handwriting pad | Draw with mouse / pen; undo one stroke, clear, change ink color and pen width; export is cropped to the ink and has a transparent background |
+| Import image | PNG / JPG / BMP; "Make the white background transparent" keys out the paper at a threshold (232 by default — raise it for faint ink) |
+
+Placement and style:
+
+- Click "Select on the preview…" next to the selection: the window folds away, drag a box on the page
+  preview, and the page plus the four coordinates are filled in; you can also type page + coordinates
+  (pt, origin at the top-left, y down — the same space as annotations/OCR).
+- "Keep aspect ratio" checked = scale to fit and center; unchecked = stretch to fill the box.
+- Opacity (semi-transparent signatures) and rotation (clockwise, around the box center).
+- The result is always saved as a new file; the signature lives in the system temp folder while the
+  window is open and is removed afterwards.
+
+Implementation (`writeImageStamp` in `core/src/pdf_backend_mupdf.cpp`):
+
+- Only appends `q … cm /PwSignImg Do Q` to the page `/Contents` (guarded by an extra `q`/`Q` so an
+  unbalanced `q` in the original content cannot skew our CTM); existing content is untouched, and
+  PNG alpha survives as an `/SMask` created by `pdf_add_image`.
+- Placement is a `cm`, not a rectangle: compute the effective display-space box (aspect-contain),
+  rotate the top-left / top-right / bottom-left corners around the box center when needed, then map
+  them through `inv(pageCtm)` to page user space. That makes `/Rotate 90/180` and non-zero `CropBox`
+  origins work without special cases (a 90° case is asserted in the test).
+- Opacity uses a dedicated `/ExtGState` (`/ca`) per signature, so existing transparency settings on
+  the page are not overwritten.
+
+CLI equivalent:
+
+```powershell
+# Place the signature image at (400,600)-(560,680) on page 1 (pt, top-left origin)
+.\build\mupdf\bin\pdfword_cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png
+# Stretch to fill + 70% opacity + 5° clockwise
+.\build\mupdf\bin\pdfword_cli.exe stamp-image in.pdf signed.pdf 1 400,600,560,680 sign.png `
+    --stretch --opacity 0.7 --rotate 5
+```
+
+`tests/stamp_image_test.cpp` covers aspect-contain, stretch, 90° rotation, opacity and a `/Rotate 90`
+page: a solid red PNG is stamped onto a blank page, then the page is rendered back and asserted pixel
+by pixel (inside the box is the signature color, outside stays paper white, the areas that must be
+empty after rotating are empty).
+
 ## Packaging and installers
 
 One command produces both deliverables (`packaging\build-installer.ps1`):
@@ -733,6 +858,8 @@ Everything marked "verified" was run on a real machine against `build\mupdf`
 | Images to PDF | core / MuPDF backend | ✅ Verified (`pdf_add_image` + Form XObject, original pixels embedded losslessly; `--a4` centres proportionally) |
 | Metadata read / write | core / MuPDF backend | ✅ Verified (trailer `/Info`, empty fields are deleted; read/write round-trips) |
 | Encrypt / decrypt | core / MuPDF backend | ✅ Verified (AES-128; the encrypted file reports `is_encrypted=True`, without a password it says "password required", with the password it decrypts back to the original page count) |
+| Digital signature / verification (PKCS#7 detached) | core / MuPDF + OpenSSL | ✅ Verified (`tests/sign_test.cpp`, 33 assertions green: generate an RSA-2048 self-signed certificate on the spot → sign → digest OK, covers the whole file, signer/reason/location/time/serial read back identically; flipping one byte must fail the digest; after a second signature both validate and the first only covers the previous revision; the certifying signature writes `/Perms /DocMDP` and still verifies; overwriting the source is refused. A real 195 KB PDF was signed and verified through the CLI) |
+| Handwritten signature / stamp image placement (`stampImage`) | core + CLI + C ABI + ui | ✅ Verified (`tests/stamp_image_test.cpp`, 25 assertions green: a solid red PNG stamped onto a blank page is checked pixel by pixel for aspect-contain centering, `--stretch` filling, 90° rotation turning a wide image into a tall one with the old area cleared, 50% opacity blending red with white, and a `/Rotate 90` page still honouring display-space coordinates; empty selections and out-of-range pages are rejected; the UI smoke covers drawing on the pad, transparent export, undo and the default placement) |
 | Compression | core / MuPDF backend | ✅ Verified (font subsetting + stream compression + garbage collection: 9 pages 274 KB → 220 KB, first pixel identical) |
 | PDF watermark (text) | core / MuPDF backend | ✅ Verified (graft + Form XObject overlay: all 82 pages can be watermarked, the Chinese watermark is extractable from the text layer, the original page renders pixel-identically; all 12 positions produce output, the 3×3 grid + centred diagonal + horizontal tiling + 45° tiling were rendered one by one to check placement) |
 | PDF watermark (image) | core / MuPDF backend | ✅ Verified (transparent PNG centred/tiled: 9 pages 190,688 B → 193,149 B (centred, one per page) and 194,670 B (tiled, 30 tiles per page); 82 pages 4,859,511 B → 4,934,195 B in 0.3 s; the output contains only 1 `/Image` + 1 `/SMask`, tiling never duplicates pixels) |
@@ -752,6 +879,11 @@ Known limitations (trade-offs of the current implementation, not bugs):
   `Extract pages…` explicitly says "page count unavailable (file cannot be opened or is encrypted —
   decrypt it first)" and never lets an absurd range through; the "open password" field in the
   `Encrypt / Decrypt…` window is the decryption entry point and only saves `_解密.pdf` when correct.
+- **Digital signatures only accept .pfx / .p12 files**: the Windows certificate store is not read
+  directly (export first), and timestamps (`/ETSI.CAdES.detached` + TSA) plus LTV are not
+  implemented — this is baseline B-B. Encrypted documents must be decrypted before signing and are
+  not re-encrypted afterwards; a certificate chain whose DER exceeds 8 KB reports "signature exceeds
+  the reserved /Contents space".
 - **The 12 text watermark positions**: `top-left` (default) / `top-center` / `top-right` /
   `middle-left` / `center` / `middle-right` / `bottom-left` / `bottom-center` / `bottom-right` /
   `center-diagonal` / `tile-horizontal` / `tile-diagonal`; unknown values fall back to `top-left`.
@@ -867,6 +999,8 @@ To try the PDF features (info / render / merge / split / watermark) point the pa
 .\build\msvc-x64\bin\pdfword_cli.exe setmeta in.pdf out.pdf --title "Contract" --author "Zhang San"
 .\build\msvc-x64\bin\pdfword_cli.exe encrypt in.pdf enc.pdf 888888 owner --allow print,copy
 .\build\msvc-x64\bin\pdfword_cli.exe decrypt enc.pdf dec.pdf --password 888888
+.\build\mupdf\bin\pdfword_cli.exe sign in.pdf signed.pdf --pfx me.pfx --pfx-password 123456 --name "Zhang San"
+.\build\mupdf\bin\pdfword_cli.exe verify signed.pdf
 .\build\msvc-x64\bin\pdfword_cli.exe compress in.pdf small.pdf
 .\build\msvc-x64\bin\pdfword_cli.exe watermark in.pdf out.pdf "Internal" 0.3
 .\build\msvc-x64\bin\pdfword_cli.exe watermark in.pdf out.pdf "Internal" --opacity 0.3 --position tile-diagonal
