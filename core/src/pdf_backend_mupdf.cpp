@@ -5917,5 +5917,9 @@ Result<std::vector<SignatureInfo>> verifySignatures(const fs::path& input,
 
 }  // namespace pw
 
+<<<<<<< HEAD
 #endif  // JIANPDF_HAVE_MUPDF
+=======
+#endif  // PDFWORD_HAVE_MUPDF
+>>>>>>> 97663af9d574c36d4169448dff1fa699183fd28c
 
