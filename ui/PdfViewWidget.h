@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QPointer>
+#include <QPointF>
 #include <QRect>
 #include <QRubberBand>
+#include <QVector>
 #include <QWidget>
 #include <memory>
 #include <vector>
@@ -78,11 +80,18 @@ public:
     int selectedPage() const { return selPage_; }        // 1 基
     QRectF selectedRect() const { return selRect_; }     // 显示空间 pt
 
+    // ---- 在预览上手绘（墨水批注）----
+    // 打开后按住左键拖动，路径按 1~2pt 采样，松手通过 inkDrawn 发出显示空间 pt 的点串。
+    void setInkMode(bool on);
+    bool isInkMode() const { return inkMode_; }
+
 signals:
     void pageChanged(int page, int total);
     void zoomChanged(double zoom);
     // 框选完成（page 为 1 基页号，rect 为显示空间 pt）
     void rectSelected(int page, QRectF rect);
+    // 手绘完成（page 1 基；points 是显示空间 pt 的折线）
+    void inkDrawn(int page, const QVector<QPointF>& points);
     // 在某一页上右键（page 1 基；globalPos 给主窗口弹就地编辑菜单用）
     void contextMenuRequested(int page, QPoint globalPos);
 
@@ -111,6 +120,8 @@ private:
     void syncCurrentPage();       // 视口顶部落在哪页就是当前页
     // 在某个页面 label 上处理框选的按下 / 拖动 / 松手，返回 true 表示已消费事件
     bool handleSelectEvent(QLabel* label, QEvent* event);
+    // 手绘：同一条鼠标轨迹采样成折线
+    bool handleInkEvent(QLabel* label, QEvent* event);
 
     std::shared_ptr<pw::IPdfBackend> backend_;
     std::shared_ptr<pw::IPdfDocument> document_;
@@ -148,5 +159,11 @@ private:
     QPointer<QRubberBand> rubber_;
     int selPage_ = 1;
     QRectF selRect_;
+
+    // 手绘状态
+    bool inkMode_ = false;
+    bool inkDrawing_ = false;
+    int inkPage_ = 1;
+    QVector<QPointF> inkPoints_;
 };
 

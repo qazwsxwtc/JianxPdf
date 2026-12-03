@@ -230,6 +230,8 @@ int main(int argc, char** argv) {
           TR("PDF 工具菜单里有「手写签名…」"));
     check(editMenuSmoke != nullptr && !menuTexts(editMenuSmoke).contains(TR("手写签名…")),
           TR("编辑与批注菜单里不再有「手写签名…」"));
+    check(editMenuSmoke != nullptr && menuTexts(editMenuSmoke).contains(TR("批注管理…")),
+          TR("编辑与批注菜单里有「批注管理…」"));
     check(actions.contains(TR("关于 简牍Pdf…")), TR("帮助菜单里有“关于 简牍Pdf…”"));
     check(actions.contains(TR("检查更新…")), TR("帮助菜单里有“检查更新…”"));
     QAction* autoUpdate = nullptr;
@@ -588,6 +590,48 @@ int main(int argc, char** argv) {
         formDlg = std::make_unique<FormDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
         signImageDlg =
             std::make_unique<SignImageDialog>(converter->pdfBackend(), sample, smokeViewer, nullptr);
+        // 批注管理窗口：先造一条批注，再确认列表真的能把它读出来
+        {
+            const QString annotDir = dst.isEmpty() ? QDir::tempPath() : dst;
+            const QString annotPdf = QDir(annotDir).filePath(QStringLiteral("ui_smoke_annot.pdf"));
+            pw::AnnotSpec sp;
+            sp.kind = pw::AnnotKind::Square;
+            sp.page = 0;
+            sp.rect.x0 = 40.0;
+            sp.rect.y0 = 60.0;
+            sp.rect.x1 = 160.0;
+            sp.rect.y1 = 140.0;
+            sp.colorHex = "#E03131";
+            sp.text = QStringLiteral("矩形备注").toStdString();
+            const pw::Status annotSt = converter->pdfBackend()->annotate(
+                pw::fsPath(sample.toUtf8().toStdString()),
+                pw::fsPath(annotPdf.toUtf8().toStdString()), {sp});
+            check(annotSt.ok(), TR("为批注管理测试造一条矩形批注"));
+            AnnotManagerDialog mgr(converter->pdfBackend(), annotPdf, smokeViewer, nullptr);
+            auto* mgrTable = mgr.findChild<QTableWidget*>(QStringLiteral("annotManagerTable"));
+            check(mgrTable != nullptr && mgrTable->rowCount() == 1,
+                  TR("批注管理窗口列出了 1 条批注"));
+            check(mgrTable != nullptr && mgrTable->item(0, 4) != nullptr &&
+                      mgrTable->item(0, 4)->text() == QStringLiteral("矩形备注"),
+                  TR("矩形批注的注释文字也列出来了"));
+            auto* mgrText = mgr.findChild<QPlainTextEdit*>(QStringLiteral("annotManagerText"));
+            check(mgrText != nullptr && mgrText->isEnabled(),
+                  TR("非文本类批注也能改内容"));
+            check(mgr.findChild<QPushButton*>(QStringLiteral("annotManagerApply")) != nullptr &&
+                      mgr.findChild<QPushButton*>(QStringLiteral("annotManagerDelete")) != nullptr,
+                  TR("批注管理窗口有「修改并另存为」与「删除」按钮"));
+            check(mgr.findChild<QDoubleSpinBox*>(QStringLiteral("annotManagerX0")) != nullptr,
+                  TR("批注管理窗口有矩形坐标输入"));
+            // 截一张图当视觉证据，顺便验证布局没被新增字段挤坏
+            mgr.resize(760, 640);
+            mgr.show();
+            QApplication::processEvents();
+            QApplication::processEvents();
+            const QPixmap mgrShot = mgr.grab();
+            check(mgrShot.save(QDir(annotDir).filePath(QStringLiteral("annot-manager.png")), "PNG"),
+                  TR("截图批注管理窗口（%1x%2）").arg(mgrShot.width()).arg(mgrShot.height()));
+            mgr.hide();
+        }
         check(editor != nullptr, TR("页面编辑器构造成功"));
         // 「合并选中页」：选不够两页时只弹提示，不该直接弹保存对话框
         if (editor != nullptr) {
@@ -794,12 +838,90 @@ int main(int argc, char** argv) {
 
         // ---- 编辑与批注：5 个窗口的关键控件都在 ----
         auto* annotKind = annotDlg->findChild<QComboBox*>(QStringLiteral("annotKind"));
-        check(annotKind != nullptr && annotKind->count() == 7,
-              TR("批注窗口有 7 种批注类型（高亮/下划线/删除线/波浪线/便签/文本框/手绘）"));
+        check(annotKind != nullptr && annotKind->count() == 11,
+              TR("批注窗口有 11 种批注类型（高亮/下划线/删除线/波浪线/便签/文本框/手绘/矩形/圆形/线条/印章）"));
+        check(annotDlg->findChild<QComboBox*>(QStringLiteral("annotFill")) != nullptr,
+              TR("批注窗口有填充色下拉（矩形/圆形用）"));
+        check(annotDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotBorder")) != nullptr,
+              TR("批注窗口有线宽输入"));
+        check(annotDlg->findChild<QLineEdit*>(QStringLiteral("annotStamp")) != nullptr &&
+                  annotDlg->findChild<QLineEdit*>(QStringLiteral("annotStampImage")) != nullptr,
+              TR("批注窗口有印章名与印章图"));
+        check(annotDlg->findChild<QPushButton*>(QStringLiteral("annotInkPick")) != nullptr,
+              TR("批注窗口有「在预览里手绘」按钮"));
         check(annotDlg->findChild<QPlainTextEdit*>(QStringLiteral("annotText")) != nullptr,
               TR("批注窗口有内容输入框（便签/文本框用）"));
         check(annotDlg->findChild<QPushButton*>(QStringLiteral("annotPick")) != nullptr,
               TR("批注窗口有「在预览里框选位置」按钮"));
+        {
+            // 切类型时，只有这一种用得上的附加字段才出现
+            annotDlg->show();
+            QApplication::processEvents();
+            auto* stampEdit = annotDlg->findChild<QLineEdit*>(QStringLiteral("annotStamp"));
+            auto* fillCombo = annotDlg->findChild<QComboBox*>(QStringLiteral("annotFill"));
+            const int stampIndex = annotKind->findText(TR("印章"));
+            const int squareIndex = annotKind->findText(TR("矩形"));
+            if (stampIndex >= 0) annotKind->setCurrentIndex(stampIndex);
+            QApplication::processEvents();
+            check(stampEdit != nullptr && stampEdit->isVisible(), TR("选「印章」后章名输入出现"));
+            if (squareIndex >= 0) annotKind->setCurrentIndex(squareIndex);
+            QApplication::processEvents();
+            check(fillCombo != nullptr && fillCombo->isVisible(), TR("选「矩形」后填充色出现"));
+            check(stampEdit != nullptr && !stampEdit->isVisible(), TR("切回「矩形」后章名输入收起"));
+            annotKind->setCurrentIndex(0);
+            QApplication::processEvents();
+        }
+        {
+            // 加批注不再弹「另存为」：直接写草稿并发 annotAdded，由主窗口统一保存
+            QString addedTarget;
+            QString addedOutput;
+            QObject::connect(annotDlg.get(), &AnnotDialog::annotAdded, annotDlg.get(),
+                             [&](const QString& target, const QString& output, int) {
+                                 addedTarget = target;
+                                 addedOutput = output;
+                             });
+            auto* kind = annotDlg->findChild<QComboBox*>(QStringLiteral("annotKind"));
+            auto* ax0 = annotDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotX0"));
+            auto* ay0 = annotDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotY0"));
+            auto* ax1 = annotDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotX1"));
+            auto* ay1 = annotDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotY1"));
+            const int squareIndex = kind != nullptr ? kind->findText(TR("矩形")) : -1;
+            if (kind != nullptr && squareIndex >= 0) kind->setCurrentIndex(squareIndex);
+            if (ax0 != nullptr) ax0->setValue(50.0);
+            if (ay0 != nullptr) ay0->setValue(60.0);
+            if (ax1 != nullptr) ax1->setValue(200.0);
+            if (ay1 != nullptr) ay1->setValue(160.0);
+            auto* apply = annotDlg->findChild<QPushButton*>(QStringLiteral("annotApply"));
+            check(apply != nullptr && apply->text() == TR("添加批注"),
+                  TR("批注窗口的按钮改成「添加批注」（不再立刻另存为）"));
+            if (apply != nullptr) {
+                apply->click();
+                QApplication::processEvents();
+            }
+            check(!addedOutput.isEmpty() && QFileInfo::exists(addedOutput),
+                  TR("加批注直接写入临时草稿（不弹文件对话框）"));
+            check(addedTarget == sample, TR("草稿记着真正的保存目标（原文件）"));
+            if (!addedOutput.isEmpty()) {
+                auto listed = converter->pdfBackend()->listAnnotations(
+                    pw::fsPath(addedOutput.toUtf8().toStdString()));
+                check(listed.ok() && listed.value().size() == 1,
+                      TR("草稿里已经有这条批注"));
+                QFile::remove(addedOutput);
+            }
+            // 后面还有框选用例，要把窗口的源换回样本文件
+            annotDlg->resetSource(sample);
+        }
+        {
+            // 新加了填充/线宽/印章/手绘，窗口变高了：截一张图确认字段没被挤掉
+            annotDlg->resize(700, 720);
+            annotDlg->show();
+            QApplication::processEvents();
+            QApplication::processEvents();
+            const QPixmap annotShot = annotDlg->grab();
+            check(annotShot.save(QDir(shotDir).filePath(QStringLiteral("annot-dialog.png")), "PNG"),
+                  TR("截图批注窗口（%1x%2）").arg(annotShot.width()).arg(annotShot.height()));
+            annotDlg->hide();
+        }
         check(linkDlg->findChild<QLineEdit*>(QStringLiteral("linkUri")) != nullptr,
               TR("超链接窗口有目标地址框"));
         check(linkDlg->findChild<QSpinBox*>(QStringLiteral("linkPage")) != nullptr,
@@ -1185,6 +1307,116 @@ int main(int argc, char** argv) {
                         QApplication::processEvents();
                     }
                 }
+                // ---- 连续加批注 + Ctrl+S 统一保存：真的走一遍主窗口的草稿流程 ----
+                {
+                    const QString copy = QDir(dst).filePath(QStringLiteral("save-flow.pdf"));
+                    QFile::remove(copy);
+                    check(QFile::copy(QFileInfo(sample).absoluteFilePath(), copy),
+                          TR("复制样本用于保存流程测试"));
+                    window.openFilesFromCommandLine(QStringList{copy});
+                    QApplication::processEvents();
+                    // 命令行入口只预览列表里第一个 PDF（样本），这里手动选中副本再切过去
+                    QListWidget* list = nullptr;
+                    for (auto* candidate : window.findChildren<QListWidget*>()) {
+                        if (candidate->count() > 0) {
+                            list = candidate;
+                            break;
+                        }
+                    }
+                    if (list != nullptr) {
+                        for (int i = 0; i < list->count(); ++i) {
+                            if (QFileInfo(list->item(i)->data(Qt::UserRole).toString())
+                                    .absoluteFilePath() == QFileInfo(copy).absoluteFilePath()) {
+                                list->setCurrentRow(i);
+                                break;
+                            }
+                        }
+                        QMetaObject::invokeMethod(&window, "previewSelected");
+                        QApplication::processEvents();
+                    }
+                    auto* v = window.findChild<PdfViewWidget*>();
+                    check(v != nullptr && QFileInfo(v->currentPath()).absoluteFilePath() ==
+                                              QFileInfo(copy).absoluteFilePath(),
+                          TR("保存流程：预览已切到副本文件"));
+
+                    QAction* annotAct = nullptr;
+                    for (auto* act : window.menuBar()->findChildren<QAction*>()) {
+                        if (act->text().contains(TR("注释批注…"))) {
+                            annotAct = act;
+                            break;
+                        }
+                    }
+                    if (annotAct != nullptr) {
+                        annotAct->trigger();
+                        QApplication::processEvents();
+                    }
+                    AnnotDialog* draftDlg = nullptr;
+                    for (auto* candidate : window.findChildren<AnnotDialog*>()) {
+                        if (candidate->isVisible()) draftDlg = candidate;
+                    }
+                    check(draftDlg != nullptr, TR("保存流程：批注窗口已打开"));
+                    if (draftDlg != nullptr) {
+                        auto* kind = draftDlg->findChild<QComboBox*>(QStringLiteral("annotKind"));
+                        const int squareIndex = kind != nullptr ? kind->findText(TR("矩形")) : -1;
+                        if (kind != nullptr && squareIndex >= 0) kind->setCurrentIndex(squareIndex);
+                        auto* x0 = draftDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotX0"));
+                        auto* y0 = draftDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotY0"));
+                        auto* x1 = draftDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotX1"));
+                        auto* y1 = draftDlg->findChild<QDoubleSpinBox*>(QStringLiteral("annotY1"));
+                        if (x0) x0->setValue(60.0);
+                        if (y0) y0->setValue(80.0);
+                        if (x1) x1->setValue(200.0);
+                        if (y1) y1->setValue(150.0);
+                        auto* apply = draftDlg->findChild<QPushButton*>(QStringLiteral("annotApply"));
+                        if (apply != nullptr) {
+                            apply->click();
+                            QApplication::processEvents();
+                        }
+                        check(v != nullptr && QFileInfo(v->currentPath()).absoluteFilePath() !=
+                                                  QFileInfo(copy).absoluteFilePath(),
+                              TR("加完批注先落在草稿里（预览已经不是原文件）"));
+
+                        QAction* saveAct = nullptr;
+                        for (auto* act : window.menuBar()->findChildren<QAction*>()) {
+                            if (act->text() == TR("保存")) {
+                                saveAct = act;
+                                break;
+                            }
+                        }
+                        check(saveAct != nullptr && saveAct->shortcut() == QKeySequence::Save,
+                              TR("文件菜单有「保存」，快捷键 Ctrl+S"));
+                        if (saveAct != nullptr) {
+                            saveAct->trigger();
+                            QApplication::processEvents();
+                        }
+                        auto listed = converter->pdfBackend()->listAnnotations(
+                            pw::fsPath(copy.toUtf8().toStdString()));
+                        check(listed.ok() && listed.value().size() == 1,
+                              TR("Ctrl+S 把草稿里的批注写回了原文件"));
+                        check(v != nullptr && QFileInfo(v->currentPath()).absoluteFilePath() ==
+                                                  QFileInfo(copy).absoluteFilePath(),
+                              TR("保存后预览回到原文件（不再停在临时草稿）"));
+                        draftDlg->close();
+                        QApplication::processEvents();
+                    }
+                    // 这段测试换了文档，把预览切回样本，别影响后面的缩放/适应窗口用例
+                    if (list != nullptr) {
+                        for (int i = 0; i < list->count(); ++i) {
+                            if (QFileInfo(list->item(i)->data(Qt::UserRole).toString())
+                                    .absoluteFilePath() ==
+                                QFileInfo(sample).absoluteFilePath()) {
+                                list->setCurrentRow(i);
+                                break;
+                            }
+                        }
+                        QMetaObject::invokeMethod(&window, "previewSelected");
+                        QApplication::processEvents();
+                        // 换文档会重建页面控件：把待删除的旧 label 清掉，后面按名字查不会拿到旧的
+                        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                        QApplication::processEvents();
+                    }
+                    QFile::remove(copy);
+                }
             }
 
             view->setZoom(3.0);
@@ -1421,11 +1653,20 @@ int main(int argc, char** argv) {
             if (bmTree != nullptr && rmBtn != nullptr) {
                 const int before = bmTree->topLevelItemCount();
                 const int beforeAll = treeCount;
-                bmTree->setCurrentItem(bmTree->topLevelItem(before - 1));
+                QTreeWidgetItem* victim = bmTree->topLevelItem(before - 1);
+                // 删掉的可能是带子级的顶级条目，整棵子树都要算进去
+                int removed = 0;
+                std::function<void(QTreeWidgetItem*)> countSubtree = [&](QTreeWidgetItem* node) {
+                    if (node == nullptr) return;
+                    ++removed;
+                    for (int i = 0; i < node->childCount(); ++i) countSubtree(node->child(i));
+                };
+                countSubtree(victim);
+                bmTree->setCurrentItem(victim);
                 rmBtn->click();
                 QApplication::processEvents();
                 check(bmTree->topLevelItemCount() == before - 1, TR("点「删除」去掉一条顶级书签"));
-                treeCount = beforeAll - 1;
+                treeCount = beforeAll - removed;
             }
             if (bmTree != nullptr && applyBtn != nullptr && !workCopy.isEmpty()) {
                 applyBtn->click();

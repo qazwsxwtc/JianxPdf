@@ -125,6 +125,10 @@ PW_API const char* pw_ocr_capability(pw_context* ctx);
 #define JIANXPDF_ANNOT_NOTE 4
 #define JIANXPDF_ANNOT_FREETEXT 5
 #define JIANXPDF_ANNOT_INK 6
+#define JIANXPDF_ANNOT_SQUARE 7
+#define JIANXPDF_ANNOT_CIRCLE 8
+#define JIANXPDF_ANNOT_LINE 9
+#define JIANXPDF_ANNOT_STAMP 10
 
 // 加一条批注。text 用于便签/文本框；color 形如 "#FF0000"（NULL = 默认色）；
 // author 可为 NULL；opacity 取 0..1；ink 仅手绘用，格式 "x1,y1;x2,y2;x3,y3|..."（
@@ -132,6 +136,65 @@ PW_API const char* pw_ocr_capability(pw_context* ctx);
 PW_API int pw_pdf_annotate(pw_context* ctx, const char* path, const char* output, int page_index,
                            int kind, double x0, double y0, double x1, double y1, const char* text,
                            const char* color, const char* author, double opacity, const char* ink);
+
+// 完整版新建参数：矩形/圆形/线条/印章要的填充色、线宽、端点、章名与章图都在这里。
+// 所有字符串指针都可传 NULL；has_line 非 0 时才用 line_* 作为线条端点
+// （否则线条取矩形左下角→右上角）。
+typedef struct pw_annot_spec {
+    int page_index;
+    int kind;
+    double x0, y0, x1, y1;
+    const char* text;
+    const char* color;
+    const char* author;
+    double opacity;
+    const char* ink;
+    const char* fill_color;
+    double border_width;
+    int has_line;
+    double line_x0, line_y0, line_x1, line_y1;
+    const char* stamp_name;
+    const char* stamp_image;
+} pw_annot_spec;
+
+PW_API int pw_pdf_annotate_full(pw_context* ctx, const char* path, const char* output,
+                                const pw_annot_spec* spec);
+
+// 列举批注，返回 JSON 数组（需 pw_free），page_index < 0 表示全部页：
+//   [{"id":12,"kind":"square","page":0,"rect":[x0,y0,x1,y1],"text":"","color":"#E03131",
+//     "fillColor":"","author":"","opacity":1,"borderWidth":2,"line":[x0,y0,x1,y1],
+//     "stampName":"","ink":[[x,y],...]}]
+// 返回条数；负数表示失败（与 pw_last_error 对应）。
+PW_API int pw_pdf_list_annotations(pw_context* ctx, const char* path, int page_index,
+                                   char** out_json);
+
+// 批量修改批注。每项用 *_set 标志决定改哪些字段；id 来自列举结果的 id。
+typedef struct pw_annot_edit {
+    int id;
+    int rect_set;
+    double x0, y0, x1, y1;
+    int text_set;
+    const char* text;
+    int color_set;
+    const char* color;
+    int opacity_set;
+    double opacity;
+    int border_set;
+    double border_width;
+    int fill_set;
+    const char* fill_color;
+    int line_set;
+    double line_x0, line_y0, line_x1, line_y1;
+    int stamp_set;
+    const char* stamp_name;
+} pw_annot_edit;
+
+PW_API int pw_pdf_update_annotations(pw_context* ctx, const char* path, const char* output,
+                                     const pw_annot_edit* edits, int count);
+
+// 按 id 批量删除批注
+PW_API int pw_pdf_delete_annotations(pw_context* ctx, const char* path, const char* output,
+                                     const int* ids, int count);
 
 // 加一个超链接区域。uri 形如 "https://example.com"、"mailto:a@b.c" 或页内跳转
 // "#page=3"（也认 "第3页" / "P3" / 纯数字）。

@@ -1,0 +1,10 @@
+{
+  "$comment": "CI 上复现构建用的依赖清单。baseline 与本地验证过的 vcpkg 一致（libmupdf 1.26.10 / openssl 3.6.5）。版本号跟 CMakeLists 的 project(VERSION) 保持一致即可，vcpkg 不校验这一项。",
+  "name": "jianxpdf",
+  "version-string": "1.0.0",
+  "builtin-baseline": "8450b1326545e5e933c36d698c74df072ffca6d0",
+  "dependencies": [
+    "openssl",
+    "libmupdf"
+  ]
+}

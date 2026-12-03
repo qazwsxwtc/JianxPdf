@@ -59,8 +59,16 @@ void printUsage() {
         "\n"
         "  编辑与批注类：\n"
         "  JianxPdf-cli annotate <in.pdf> <out.pdf> <kind> <page> <x0,y0,x1,y1> [--text T] [--color #RRGGBB]\n"
-        "                   [--author A] [--opacity 0..1] [--ink \"x,y;x,y|...\"]\n"
-        "      kind = highlight|underline|strikeout|squiggly|note|freetext|ink（坐标 pt，页面左上原点）\n"
+        "                   [--author A] [--opacity 0..1] [--ink \"x,y;x,y|...\"] [--fill #RRGGBB]\n"
+        "                   [--border W] [--line \"x0,y0,x1,y1\"] [--stamp NAME] [--stamp-image PNG]\n"
+        "      kind = highlight|underline|strikeout|squiggly|note|freetext|ink|square|circle|line|stamp\n"
+        "      （坐标 pt，页面左上原点；--fill 只对 square/circle 生效，--line 不给则取框的对角线，\n"
+        "        --stamp 认 Approved/草稿/机密/已批准 等，--stamp-image 用图片做章面）\n"
+        "  JianxPdf-cli annot-list <in.pdf> [--page N] [--json]\n"
+        "      列出批注（id、类型、页、位置、颜色、文字）；--json 输出机器可读格式\n"
+        "  JianxPdf-cli annot-update <in.pdf> <out.pdf> <id> [--rect x0,y0,x1,y1] [--color C] [--text T]\n"
+        "                   [--opacity O] [--border W] [--fill C] [--line \"x0,y0,x1,y1\"] [--stamp NAME]\n"
+        "  JianxPdf-cli annot-delete <in.pdf> <out.pdf> <id[,id...]>\n"
         "  JianxPdf-cli link <in.pdf> <out.pdf> <page> <x0,y0,x1,y1> <uri>\n"
         "      uri = https://… 或页内跳转 #page=3（也认 “第3页”）\n"
         "  JianxPdf-cli form-fields <in.pdf>                    列出可填写字段\n"
@@ -608,8 +616,29 @@ AnnotKind parseAnnotKind(const std::string& s, bool* ok) {
     if (s == "note" || s == "便签") return AnnotKind::Note;
     if (s == "freetext" || s == "text" || s == "文本框") return AnnotKind::FreeText;
     if (s == "ink" || s == "手绘") return AnnotKind::Ink;
+    if (s == "square" || s == "rect" || s == "矩形") return AnnotKind::Square;
+    if (s == "circle" || s == "ellipse" || s == "圆形" || s == "椭圆") return AnnotKind::Circle;
+    if (s == "line" || s == "线条") return AnnotKind::Line;
+    if (s == "stamp" || s == "印章") return AnnotKind::Stamp;
     if (ok) *ok = false;
     return AnnotKind::Highlight;
+}
+
+const char* annotKindName(AnnotKind k) {
+    switch (k) {
+        case AnnotKind::Highlight: return "highlight";
+        case AnnotKind::Underline: return "underline";
+        case AnnotKind::StrikeOut: return "strikeout";
+        case AnnotKind::Squiggly: return "squiggly";
+        case AnnotKind::Note: return "note";
+        case AnnotKind::FreeText: return "freetext";
+        case AnnotKind::Ink: return "ink";
+        case AnnotKind::Square: return "square";
+        case AnnotKind::Circle: return "circle";
+        case AnnotKind::Line: return "line";
+        case AnnotKind::Stamp: return "stamp";
+        default: return "unknown";
+    }
 }
 
 FieldKind parseFieldKind(const std::string& s) {
@@ -632,11 +661,17 @@ const char* fieldKindName(FieldKind k) {
 
 // annotate <in.pdf> <out.pdf> <kind> <page> <rect> [--text T] [--color #RRGGBB]
 //          [--author A] [--opacity 0..1] [--ink "x,y;x,y;..."]（可多条折线，用 | 分隔）
+//          [--fill #RRGGBB] [--border W] [--line "x0,y0,x1,y1"] [--stamp NAME] [--stamp-image PNG]
 int cmdAnnotate(const std::vector<std::string>& args) {
     std::string text;
     std::string color;
     std::string author;
     std::string inkSpec;
+    std::string fillColor;
+    std::string lineSpec;
+    std::string stampName;
+    std::string stampImage;
+    double borderWidth = 0.0;
     double opacity = 1.0;
     std::vector<std::string> pos;
     for (std::size_t i = 0; i < args.size(); ++i) {
@@ -650,6 +685,16 @@ int cmdAnnotate(const std::vector<std::string>& args) {
             opacity = std::stod(args[++i]);
         } else if (args[i] == "--ink" && i + 1 < args.size()) {
             inkSpec = args[++i];
+        } else if (args[i] == "--fill" && i + 1 < args.size()) {
+            fillColor = args[++i];
+        } else if (args[i] == "--border" && i + 1 < args.size()) {
+            borderWidth = std::stod(args[++i]);
+        } else if (args[i] == "--line" && i + 1 < args.size()) {
+            lineSpec = args[++i];
+        } else if (args[i] == "--stamp" && i + 1 < args.size()) {
+            stampName = args[++i];
+        } else if (args[i] == "--stamp-image" && i + 1 < args.size()) {
+            stampImage = args[++i];
         } else {
             pos.push_back(args[i]);
         }
@@ -661,7 +706,8 @@ int cmdAnnotate(const std::vector<std::string>& args) {
     spec.kind = parseAnnotKind(pos[2], &kindOk);
     if (!kindOk) {
         std::cerr << "未知批注类型: " << pos[2]
-                  << "（可用 highlight/underline/strikeout/squiggly/note/freetext/ink）\n";
+                  << "（可用 highlight/underline/strikeout/squiggly/note/freetext/ink/"
+                     "square/circle/line/stamp）\n";
         return 1;
     }
     spec.page = std::stoi(pos[3]) - 1;  // 命令行用 1-based
@@ -674,6 +720,17 @@ int cmdAnnotate(const std::vector<std::string>& args) {
     spec.colorHex = color;
     spec.author = author;
     spec.opacity = opacity;
+    spec.fillColorHex = fillColor;
+    spec.borderWidth = borderWidth;
+    spec.stampName = stampName;
+    if (!stampImage.empty()) spec.stampImage = fs::path(stampImage);
+    if (!lineSpec.empty()) {
+        const RectD lr = parseRectStr(lineSpec);
+        spec.lineStart.x = lr.x0;
+        spec.lineStart.y = lr.y0;
+        spec.lineEnd.x = lr.x1;
+        spec.lineEnd.y = lr.y1;
+    }
 
     if (!inkSpec.empty()) {
         // "x1,y1;x2,y2;...|x1,y1;..." → 多条折线
@@ -740,6 +797,160 @@ int cmdAnnotate(const std::vector<std::string>& args) {
     Status st = converter.pdfBackend()->annotate(pos[0], pos[1], {spec}, gPassword);
     if (!st.ok()) return reportStatus(st);
     std::cout << "已添加批注 -> " << pos[1] << "\n";
+    return 0;
+}
+
+std::string cliJsonEscape(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out.push_back(c);
+        }
+    }
+    return out;
+}
+
+// annot-list <in.pdf> [--page N] [--json]
+int cmdAnnotList(const std::vector<std::string>& args) {
+    std::string path;
+    int page = -1;
+    bool json = false;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--page" && i + 1 < args.size()) {
+            page = std::stoi(args[++i]) - 1;
+        } else if (args[i] == "--json") {
+            json = true;
+        } else {
+            path = args[i];
+        }
+    }
+    if (path.empty()) return printUsage(), 1;
+    if (page < -1) {
+        std::cerr << "页号从 1 开始\n";
+        return 1;
+    }
+
+    Config cfg = loadConfig(gSelf);
+    Converter converter(cfg);
+    auto res = converter.pdfBackend()->listAnnotations(fs::path(path), page, gPassword);
+    if (!res.ok()) return reportStatus(res.status());
+    const std::vector<AnnotInfo>& items = res.value();
+
+    if (json) {
+        std::cout << "[";
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const AnnotInfo& a = items[i];
+            if (i != 0) std::cout << ",";
+            char rect[128];
+            std::snprintf(rect, sizeof(rect), "[%.3f,%.3f,%.3f,%.3f]", a.rect.x0, a.rect.y0,
+                          a.rect.x1, a.rect.y1);
+            char line[128];
+            std::snprintf(line, sizeof(line), "[%.3f,%.3f,%.3f,%.3f]", a.lineStart.x,
+                          a.lineStart.y, a.lineEnd.x, a.lineEnd.y);
+            std::cout << "{\"id\":" << a.id << ",\"kind\":\"" << annotKindName(a.kind)
+                      << "\",\"page\":" << a.page << ",\"rect\":" << rect << ",\"text\":\""
+                      << cliJsonEscape(a.text) << "\",\"color\":\"" << a.colorHex
+                      << "\",\"fillColor\":\"" << a.fillColorHex << "\",\"author\":\""
+                      << cliJsonEscape(a.author) << "\",\"borderWidth\":" << a.borderWidth
+                      << ",\"line\":" << line << ",\"stampName\":\"" << cliJsonEscape(a.stampName)
+                      << "\"}";
+        }
+        std::cout << "]\n";
+        return 0;
+    }
+
+    if (items.empty()) {
+        std::cout << "没有批注\n";
+        return 0;
+    }
+    for (const AnnotInfo& a : items) {
+        std::printf("%-5d p%-3d %-9s (%7.1f,%7.1f)-(%7.1f,%7.1f) %-8s %s\n", a.id, a.page + 1,
+                    annotKindName(a.kind), a.rect.x0, a.rect.y0, a.rect.x1, a.rect.y1,
+                    a.colorHex.empty() ? "-" : a.colorHex.c_str(), a.text.c_str());
+    }
+    std::cout << "共 " << items.size() << " 条批注\n";
+    return 0;
+}
+
+// annot-update <in.pdf> <out.pdf> <id> [--rect x0,y0,x1,y1] [--color C] [--text T]
+//              [--opacity O] [--border W] [--fill C] [--line "x0,y0,x1,y1"] [--stamp NAME]
+int cmdAnnotUpdate(const std::vector<std::string>& args) {
+    std::vector<std::string> pos;
+    AnnotEdit edit;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--rect" && i + 1 < args.size()) {
+            edit.rect = parseRectStr(args[++i]);
+            edit.rectSet = true;
+        } else if (args[i] == "--color" && i + 1 < args.size()) {
+            edit.colorHex = args[++i];
+            edit.colorSet = true;
+        } else if (args[i] == "--text" && i + 1 < args.size()) {
+            edit.text = args[++i];
+            edit.textSet = true;
+        } else if (args[i] == "--opacity" && i + 1 < args.size()) {
+            edit.opacity = std::stod(args[++i]);
+            edit.opacitySet = true;
+        } else if (args[i] == "--border" && i + 1 < args.size()) {
+            edit.borderWidth = std::stod(args[++i]);
+            edit.borderWidthSet = true;
+        } else if (args[i] == "--fill" && i + 1 < args.size()) {
+            edit.fillColorHex = args[++i];
+            edit.fillColorSet = true;
+        } else if (args[i] == "--line" && i + 1 < args.size()) {
+            const RectD lr = parseRectStr(args[++i]);
+            edit.lineStart.x = lr.x0;
+            edit.lineStart.y = lr.y0;
+            edit.lineEnd.x = lr.x1;
+            edit.lineEnd.y = lr.y1;
+            edit.lineSet = true;
+        } else if (args[i] == "--stamp" && i + 1 < args.size()) {
+            edit.stampName = args[++i];
+            edit.stampNameSet = true;
+        } else {
+            pos.push_back(args[i]);
+        }
+    }
+    if (pos.size() < 3) return printUsage(), 1;
+    edit.id = std::stoi(pos[2]);
+
+    Config cfg = loadConfig(gSelf);
+    Converter converter(cfg);
+    Status st = converter.pdfBackend()->updateAnnotations(fs::path(pos[0]), fs::path(pos[1]),
+                                                          {edit}, gPassword);
+    if (!st.ok()) return reportStatus(st);
+    std::cout << "已修改批注 #" << edit.id << " -> " << pos[1] << "\n";
+    return 0;
+}
+
+// annot-delete <in.pdf> <out.pdf> <id[,id...]>
+int cmdAnnotDelete(const std::vector<std::string>& args) {
+    if (args.size() < 3) return printUsage(), 1;
+    std::vector<int> ids;
+    std::string body = args[2] + ",";
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t comma = body.find(',', start);
+        if (comma == std::string::npos) break;
+        const std::string item = body.substr(start, comma - start);
+        if (!item.empty()) ids.push_back(std::stoi(item));
+        start = comma + 1;
+    }
+    if (ids.empty()) {
+        std::cerr << "没有给出批注 id\n";
+        return 1;
+    }
+
+    Config cfg = loadConfig(gSelf);
+    Converter converter(cfg);
+    Status st = converter.pdfBackend()->deleteAnnotations(fs::path(args[0]), fs::path(args[1]),
+                                                          ids, gPassword);
+    if (!st.ok()) return reportStatus(st);
+    std::cout << "已删除 " << ids.size() << " 条批注 -> " << args[1] << "\n";
     return 0;
 }
 
@@ -1383,6 +1594,9 @@ int dispatch(const std::string& cmd, std::vector<std::string>& args) {
 
     // 编辑与批注类
     if (cmd == "annotate") return cmdAnnotate(args);
+    if (cmd == "annot-list") return cmdAnnotList(args);
+    if (cmd == "annot-update") return cmdAnnotUpdate(args);
+    if (cmd == "annot-delete") return cmdAnnotDelete(args);
     if (cmd == "link") return cmdLink(args);
     if (cmd == "form-fields") return cmdFormFields(args);
     if (cmd == "form-fill") return cmdFormFill(args);

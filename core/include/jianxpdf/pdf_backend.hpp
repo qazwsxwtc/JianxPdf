@@ -131,11 +131,28 @@ public:
     // ---- 编辑与批注类（数据类型见 jianxpdf/edit.hpp） ----
     // 坐标统一是“页面显示空间 pt”（原点在页面左上、y 向下），与预览区和 OCR 一致。
 
-    // 加批注：高亮 / 下划线 / 删除线 / 波浪线 / 便签 / 文本框 / 手绘。
+    // 新建批注：高亮 / 下划线 / 删除线 / 波浪线 / 便签 / 文本框 / 手绘 /
+    // 矩形 / 圆形 / 线条 / 印章。改已有批注走 updateAnnotations。
     // 批注只是叠加对象，原页内容一个字节都不改；产物写到 output，不动 input。
     virtual Status annotate(const fs::path& input, const fs::path& output,
                             const std::vector<AnnotSpec>& annots,
                             const std::string& password = std::string()) = 0;
+
+    // 列出文档里的批注（page = -1 表示全文档）。坐标已换成显示空间 pt；
+    // id 是 PDF 对象号，改 / 删时用它定位。链接、表单等非批注对象不返回。
+    virtual Result<std::vector<AnnotInfo>> listAnnotations(
+        const fs::path& input, int page = -1,
+        const std::string& password = std::string()) = 0;
+
+    // 修改已有批注（按 AnnotEdit::id 定位），另存到 output。
+    virtual Status updateAnnotations(const fs::path& input, const fs::path& output,
+                                     const std::vector<AnnotEdit>& edits,
+                                     const std::string& password = std::string()) = 0;
+
+    // 删除批注（按 id 定位），另存到 output。ids 里找不到的会被跳过。
+    virtual Status deleteAnnotations(const fs::path& input, const fs::path& output,
+                                     const std::vector<int>& ids,
+                                     const std::string& password = std::string()) = 0;
 
     // 在指定区域加超链接：外链（https://… / mailto:…）或文档内跳转（"#page=3"、"第3页"）。
     virtual Status addLink(const fs::path& input, const fs::path& output, const LinkSpec& link,

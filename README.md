@@ -34,6 +34,19 @@ pdfword/
 > 就得按 AGPL-3.0 把整个软件的源码一起给出去，或者先找 Artifex 买商业许可。
 > 详见文末「[许可与 MuPDF 约束](#许可与-mupdf-约束发布前必读)」。
 
+## 代码签名策略（Code signing policy）
+
+发布包里的 `JianxPdf.exe` / `JianxPdf-cli.exe` / `JianxPdf.dll` 和安装包都带 Authenticode 签名。
+**Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+
+- 签名只在 CI 里做：`.github/workflows/release-sign.yml` 在 GitHub 托管 runner 上从源码构建，
+  SignPath 校验构建来源后才签，私钥始终在 SignPath 的 HSM 里；
+- 每次发布的签名请求由维护者人工批准（`@qazwsxwtc`）；
+- 便携版 `.7z` 本身不是可执行格式、无法签名，但解压出来的 exe 是签过名的。
+
+签名范围、团队角色、隐私说明和本地校验方法见 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)，
+接入与发版流程见 [docs/SIGNPATH_SIGNING.md](docs/SIGNPATH_SIGNING.md)。
+
 ## 界面语言（中文 / English）
 
 界面自带中文和英文两套文案，**默认跟随系统语言**：Windows 主界面语言是中文就显示中文，

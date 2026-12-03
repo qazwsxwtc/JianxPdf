@@ -97,6 +97,18 @@ public:
                    const std::string&) override {
         return Status::error(ErrorCode::BackendMissing, unavailableReason());
     }
+    Result<std::vector<AnnotInfo>> listAnnotations(const fs::path&, int,
+                                                   const std::string&) override {
+        return Status::error(ErrorCode::BackendMissing, unavailableReason());
+    }
+    Status updateAnnotations(const fs::path&, const fs::path&, const std::vector<AnnotEdit>&,
+                             const std::string&) override {
+        return Status::error(ErrorCode::BackendMissing, unavailableReason());
+    }
+    Status deleteAnnotations(const fs::path&, const fs::path&, const std::vector<int>&,
+                             const std::string&) override {
+        return Status::error(ErrorCode::BackendMissing, unavailableReason());
+    }
     Result<std::vector<FormField>> formFields(const fs::path&, const std::string&) override {
         return Status::error(ErrorCode::BackendMissing, unavailableReason());
     }

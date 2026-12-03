@@ -103,9 +103,7 @@ std::string jsonEscape(const std::string& s) {
     return out;
 }
 
-std::string copyDup(const char* s) { return (s != nullptr) ? std::string(s) : std::string(); }
-
-AnnotKind annotKindOf(int kind) {
+std::string copyDup(const char* s) { return (s != nullptr) ? std::string(s) : std::string(); }AnnotKind annotKindOf(int kind) {
     switch (kind) {
         case 1: return AnnotKind::Underline;
         case 2: return AnnotKind::StrikeOut;
@@ -113,8 +111,79 @@ AnnotKind annotKindOf(int kind) {
         case 4: return AnnotKind::Note;
         case 5: return AnnotKind::FreeText;
         case 6: return AnnotKind::Ink;
+        case 7: return AnnotKind::Square;
+        case 8: return AnnotKind::Circle;
+        case 9: return AnnotKind::Line;
+        case 10: return AnnotKind::Stamp;
         default: return AnnotKind::Highlight;
     }
+}
+
+const char* annotKindText(AnnotKind kind) {
+    switch (kind) {
+        case AnnotKind::Highlight: return "highlight";
+        case AnnotKind::Underline: return "underline";
+        case AnnotKind::StrikeOut: return "strikeout";
+        case AnnotKind::Squiggly: return "squiggly";
+        case AnnotKind::Note: return "note";
+        case AnnotKind::FreeText: return "freetext";
+        case AnnotKind::Ink: return "ink";
+        case AnnotKind::Square: return "square";
+        case AnnotKind::Circle: return "circle";
+        case AnnotKind::Line: return "line";
+        case AnnotKind::Stamp: return "stamp";
+        default: return "unknown";
+    }
+}
+
+// JSON 里坐标保留 3 位小数并去掉多余的 0
+std::string jsonNum(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.3f", v);
+    std::string s(buf);
+    if (s.find('.') != std::string::npos) {
+        while (!s.empty() && s.back() == '0') s.pop_back();
+        if (!s.empty() && s.back() == '.') s.pop_back();
+    }
+    if (s == "-0") s = "0";
+    return s;
+}
+
+std::string annotationsToJson(const std::vector<AnnotInfo>& items) {
+    std::string json = "[";
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const AnnotInfo& a = items[i];
+        if (i != 0) json += ",";
+        json += "{\"id\":" + std::to_string(a.id);
+        json += ",\"kind\":\"";
+        json += annotKindText(a.kind);
+        json += "\",\"page\":" + std::to_string(a.page);
+        json += ",\"rect\":[" + jsonNum(a.rect.x0) + "," + jsonNum(a.rect.y0) + "," +
+                jsonNum(a.rect.x1) + "," + jsonNum(a.rect.y1) + "]";
+        json += ",\"text\":\"" + jsonEscape(a.text) + "\"";
+        json += ",\"color\":\"" + jsonEscape(a.colorHex) + "\"";
+        json += ",\"fillColor\":\"" + jsonEscape(a.fillColorHex) + "\"";
+        json += ",\"author\":\"" + jsonEscape(a.author) + "\"";
+        json += ",\"opacity\":" + jsonNum(a.opacity);
+        json += ",\"borderWidth\":" + jsonNum(a.borderWidth);
+        json += ",\"line\":[" + jsonNum(a.lineStart.x) + "," + jsonNum(a.lineStart.y) + "," +
+                jsonNum(a.lineEnd.x) + "," + jsonNum(a.lineEnd.y) + "]";
+        json += ",\"stampName\":\"" + jsonEscape(a.stampName) + "\"";
+        json += ",\"ink\":[";
+        for (std::size_t p = 0; p < a.inkPaths.size(); ++p) {
+            if (p != 0) json += ",";
+            json += "[";
+            for (std::size_t k = 0; k < a.inkPaths[p].size(); ++k) {
+                if (k != 0) json += ",";
+                json += "[" + jsonNum(a.inkPaths[p][k].x) + "," + jsonNum(a.inkPaths[p][k].y) +
+                        "]";
+            }
+            json += "]";
+        }
+        json += "]}";
+    }
+    json += "]";
+    return json;
 }
 
 FieldKind fieldKindOf(const char* name) {
@@ -752,6 +821,118 @@ int pw_pdf_annotate(pw_context* ctx, const char* path, const char* output, int p
     std::vector<AnnotSpec> specs{spec};
     Status st = ctx->converter->pdfBackend()->annotate(fsPath(path), fsPath(output), specs,
                                                        ctx->pdfPassword);
+    return st.ok() ? 0 : fail(ctx, st);
+}
+
+int pw_pdf_annotate_full(pw_context* ctx, const char* path, const char* output,
+                         const pw_annot_spec* spec) {
+    if (ctx == nullptr || path == nullptr || output == nullptr || spec == nullptr) return 1;
+
+    AnnotSpec s;
+    s.kind = annotKindOf(spec->kind);
+    s.page = spec->page_index;
+    s.rect.x0 = spec->x0;
+    s.rect.y0 = spec->y0;
+    s.rect.x1 = spec->x1;
+    s.rect.y1 = spec->y1;
+    if (spec->text != nullptr) s.text = spec->text;
+    if (spec->color != nullptr) s.colorHex = spec->color;
+    if (spec->fill_color != nullptr) s.fillColorHex = spec->fill_color;
+    if (spec->author != nullptr) s.author = spec->author;
+    s.opacity = (spec->opacity > 0.0 && spec->opacity <= 1.0) ? spec->opacity : 1.0;
+    s.borderWidth = spec->border_width;
+    s.inkPaths = parseInkPaths(spec->ink);
+    if (spec->has_line != 0) {
+        s.lineStart.x = spec->line_x0;
+        s.lineStart.y = spec->line_y0;
+        s.lineEnd.x = spec->line_x1;
+        s.lineEnd.y = spec->line_y1;
+    }
+    if (spec->stamp_name != nullptr) s.stampName = spec->stamp_name;
+    if (spec->stamp_image != nullptr && *spec->stamp_image != '\0') {
+        s.stampImage = fsPath(spec->stamp_image);
+    }
+
+    Status st = ctx->converter->pdfBackend()->annotate(fsPath(path), fsPath(output), {s},
+                                                       ctx->pdfPassword);
+    return st.ok() ? 0 : fail(ctx, st);
+}
+
+int pw_pdf_list_annotations(pw_context* ctx, const char* path, int page_index, char** out_json) {
+    if (ctx == nullptr || path == nullptr || out_json == nullptr) return -1;
+    *out_json = nullptr;
+    Result<std::vector<AnnotInfo>> items =
+        ctx->converter->pdfBackend()->listAnnotations(fsPath(path), page_index, ctx->pdfPassword);
+    if (!items.ok()) return fail(ctx, items.status());
+    *out_json = dupString(annotationsToJson(items.value()));
+    if (*out_json == nullptr) return -1;
+    return static_cast<int>(items.value().size());
+}
+
+int pw_pdf_update_annotations(pw_context* ctx, const char* path, const char* output,
+                              const pw_annot_edit* edits, int count) {
+    if (ctx == nullptr || path == nullptr || output == nullptr || edits == nullptr || count <= 0) {
+        return 1;
+    }
+    std::vector<AnnotEdit> list;
+    list.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const pw_annot_edit& e = edits[i];
+        AnnotEdit edit;
+        edit.id = e.id;
+        if (e.rect_set != 0) {
+            edit.rectSet = true;
+            edit.rect.x0 = e.x0;
+            edit.rect.y0 = e.y0;
+            edit.rect.x1 = e.x1;
+            edit.rect.y1 = e.y1;
+        }
+        if (e.text_set != 0) {
+            edit.textSet = true;
+            if (e.text != nullptr) edit.text = e.text;
+        }
+        if (e.color_set != 0) {
+            edit.colorSet = true;
+            if (e.color != nullptr) edit.colorHex = e.color;
+        }
+        if (e.opacity_set != 0) {
+            edit.opacitySet = true;
+            edit.opacity = e.opacity;
+        }
+        if (e.border_set != 0) {
+            edit.borderWidthSet = true;
+            edit.borderWidth = e.border_width;
+        }
+        if (e.fill_set != 0) {
+            edit.fillColorSet = true;
+            if (e.fill_color != nullptr) edit.fillColorHex = e.fill_color;
+        }
+        if (e.line_set != 0) {
+            edit.lineSet = true;
+            edit.lineStart.x = e.line_x0;
+            edit.lineStart.y = e.line_y0;
+            edit.lineEnd.x = e.line_x1;
+            edit.lineEnd.y = e.line_y1;
+        }
+        if (e.stamp_set != 0) {
+            edit.stampNameSet = true;
+            if (e.stamp_name != nullptr) edit.stampName = e.stamp_name;
+        }
+        list.push_back(edit);
+    }
+    Status st = ctx->converter->pdfBackend()->updateAnnotations(fsPath(path), fsPath(output), list,
+                                                                ctx->pdfPassword);
+    return st.ok() ? 0 : fail(ctx, st);
+}
+
+int pw_pdf_delete_annotations(pw_context* ctx, const char* path, const char* output,
+                              const int* ids, int count) {
+    if (ctx == nullptr || path == nullptr || output == nullptr || ids == nullptr || count <= 0) {
+        return 1;
+    }
+    std::vector<int> list(ids, ids + count);
+    Status st = ctx->converter->pdfBackend()->deleteAnnotations(fsPath(path), fsPath(output), list,
+                                                                ctx->pdfPassword);
     return st.ok() ? 0 : fail(ctx, st);
 }
 

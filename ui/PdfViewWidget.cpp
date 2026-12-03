@@ -25,6 +25,7 @@
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QtGlobal>
+#include <cmath>
 #include <vector>
 #include "jianxpdf/path_util.hpp"
 
@@ -288,7 +289,83 @@ bool PdfViewWidget::eventFilter(QObject* watched, QEvent* event) {
             if (handleSelectEvent(label, event)) return true;
         }
     }
+    // 手绘：按住拖动记点，松手把折线发出去
+    if (inkMode_) {
+        if (auto* label = qobject_cast<QLabel*>(watched)) {
+            if (handleInkEvent(label, event)) return true;
+        }
+    }
     return QWidget::eventFilter(watched, event);
+}
+
+void PdfViewWidget::setInkMode(bool on) {
+    inkMode_ = on;
+    if (on) {
+        selectMode_ = false;
+        dragging_ = false;
+        if (rubber_ != nullptr) rubber_->hide();
+    }
+    inkDrawing_ = false;
+    inkPoints_.clear();
+    for (QLabel* lb : pageLabels_) {
+        if (lb != nullptr) lb->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    }
+}
+
+bool PdfViewWidget::handleInkEvent(QLabel* label, QEvent* event) {
+    int index = -1;
+    for (std::size_t i = 0; i < pageLabels_.size(); ++i) {
+        if (pageLabels_[i] == label) {
+            index = static_cast<int>(i);
+            break;
+        }
+    }
+    if (index < 0) return false;
+    const double z = zoom_ > 1e-6 ? zoom_ : 1.0;
+
+    switch (event->type()) {
+        case QEvent::MouseButtonPress: {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() != Qt::LeftButton) return false;
+            inkDrawing_ = true;
+            inkPage_ = index + 1;
+            inkPoints_.clear();
+            inkPoints_.append(QPointF(me->position().x() / z, me->position().y() / z));
+            return true;
+        }
+        case QEvent::MouseMove: {
+            if (!inkDrawing_) return false;
+            auto* me = static_cast<QMouseEvent*>(event);
+            QPointF p(me->position().x() / z, me->position().y() / z);
+            // 太密的点没必要留，1.2pt 一个足够顺
+            if (!inkPoints_.isEmpty()) {
+                const QPointF d = p - inkPoints_.last();
+                if (std::abs(d.x()) + std::abs(d.y()) < 1.2) return true;
+            }
+            inkPoints_.append(p);
+            return true;
+        }
+        case QEvent::MouseButtonRelease: {
+            if (!inkDrawing_) return false;
+            inkDrawing_ = false;
+            auto* me = static_cast<QMouseEvent*>(event);
+            QPointF p(me->position().x() / z, me->position().y() / z);
+            if (inkPoints_.isEmpty() ||
+                std::abs((p - inkPoints_.last()).x()) + std::abs((p - inkPoints_.last()).y()) >= 1.2) {
+                inkPoints_.append(p);
+            }
+            if (inkPoints_.size() < 2) return true;
+            emit inkDrawn(inkPage_, inkPoints_);
+            inkMode_ = false;
+            for (QLabel* lb : pageLabels_) {
+                if (lb != nullptr) lb->setCursor(Qt::ArrowCursor);
+            }
+            return true;
+        }
+        default:
+            break;
+    }
+    return false;
 }
 
 void PdfViewWidget::setSelectMode(bool on) {

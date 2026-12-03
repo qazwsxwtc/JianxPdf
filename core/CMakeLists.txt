@@ -13,6 +13,7 @@ add_library(jianxpdf_core STATIC
     src/pdf_backend_stub.cpp
     src/pdf_sign_stub.cpp
     src/redact_detect.cpp
+    src/edit.cpp
     src/converter.cpp
     src/job.cpp
 )

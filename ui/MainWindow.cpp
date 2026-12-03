@@ -19,6 +19,7 @@
 #include <QDesktopServices>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFile>
 #include <QFormLayout>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -38,6 +39,7 @@
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QScreen>
+#include <QSaveFile>
 #include <QSettings>
 #include <QSpinBox>
 #include <QSplitter>
@@ -1173,6 +1175,186 @@ void MainWindow::reloadAfterInline(const QString& output, int page, int scrollVa
     addPathsToFileList(QStringList{output});
 }
 
+// 批注草稿保存：关掉预览 → QSaveFile 原子替换 → 重新打开目标文件。
+// 不关预览的话，Windows 上 MuPDF 还占着目标文件，替换会失败。
+bool MainWindow::writeAnnotDraftTo(const QString& target, QString* error) {
+    if (error != nullptr) error->clear();
+    if (!hasUnsavedAnnotations()) return true;
+    if (target.isEmpty()) {
+        if (error != nullptr) *error = TR("没有保存目标");
+        return false;
+    }
+
+    QFile in(annotDraftPath_);
+    if (!in.open(QIODevice::ReadOnly)) {
+        if (error != nullptr) *error = in.errorString();
+        return false;
+    }
+    const QByteArray data = in.readAll();
+    in.close();
+    if (data.isEmpty()) {
+        if (error != nullptr) *error = TR("批注草稿为空");
+        return false;
+    }
+
+    const int page = viewer_ != nullptr ? viewer_->currentPage() : 1;
+    const int scroll = viewer_ != nullptr ? viewer_->verticalScrollValue() : -1;
+    if (viewer_ != nullptr) viewer_->closeDocument();
+
+    QString why;
+    {
+        QSaveFile out(target);
+        if (!out.open(QIODevice::WriteOnly)) {
+            why = out.errorString();
+        } else if (out.write(data) != data.size()) {
+            why = out.errorString();
+        } else if (!out.commit()) {
+            why = out.errorString();
+        }
+    }
+    if (!why.isEmpty()) {
+        // 没写成就把草稿重新显示出来，别让用户对着空白预览
+        if (viewer_ != nullptr && !annotDraftPath_.isEmpty()) {
+            QString reopen;
+            viewer_->openDocument(annotDraftPath_, &reopen);
+        }
+        if (error != nullptr) *error = why;
+        return false;
+    }
+
+    const QString saved = target;
+    const QString draft = annotDraftPath_;
+    annotDraftPath_.clear();
+    annotBasePath_.clear();
+    QFile::remove(draft);
+
+    if (viewer_ != nullptr) {
+        QString err;
+        if (!viewer_->openDocument(saved, &err)) {
+            appendLog(TR("保存后刷新预览失败: ") + err);
+        } else {
+            if (page > 1) viewer_->showPage(page);
+            if (scroll >= 0) viewer_->setVerticalScrollValue(scroll);
+        }
+    }
+    refreshBookmarkTree(saved);
+    // 批注窗口可能还开着：把它的源换成刚保存的文件，否则下一条会往已删除的草稿上写
+    if (auto* annotDialog = qobject_cast<AnnotDialog*>(editDialog_.data())) {
+        annotDialog->resetSource(saved);
+    }
+    appendLog(TR("已保存批注 -> %1").arg(saved));
+    return true;
+}
+
+bool MainWindow::saveDocument() {
+    if (!hasUnsavedAnnotations()) {
+        statusBar()->showMessage(TR("没有需要保存的改动"), 3000);
+        return true;
+    }
+    if (annotBasePath_.isEmpty()) {
+        saveDocumentAs();
+        return !hasUnsavedAnnotations();
+    }
+    const QString target = annotBasePath_;
+    QString error;
+    if (!writeAnnotDraftTo(target, &error)) {
+        QMessageBox::warning(this, TR("保存失败"), error);
+        return false;
+    }
+    statusBar()->showMessage(TR("已保存: %1").arg(QFileInfo(target).fileName()), 4000);
+    return true;
+}
+
+void MainWindow::saveDocumentAs() {
+    QString suggested = annotBasePath_;
+    if (suggested.isEmpty() && viewer_ != nullptr) suggested = viewer_->currentPath();
+    if (suggested.isEmpty()) {
+        QMessageBox::information(this, TR("没有可保存的文档"),
+                                 TR("先在预览里打开一个 PDF，或用「添加文件…」加一个。"));
+        return;
+    }
+    QString out = QFileDialog::getSaveFileName(this, TR("另存为"), suggested,
+                                               QStringLiteral("PDF (*.pdf)"));
+    if (out.isEmpty()) return;
+    if (QFileInfo(out).suffix().isEmpty()) out += QStringLiteral(".pdf");
+
+    if (hasUnsavedAnnotations()) {
+        QString error;
+        if (!writeAnnotDraftTo(out, &error)) {
+            QMessageBox::warning(this, TR("另存为失败"), error);
+            return;
+        }
+        statusBar()->showMessage(TR("已另存为: %1").arg(QFileInfo(out).fileName()), 4000);
+        return;
+    }
+
+    // 没有未保存的批注：也允许把当前预览原样复制一份
+    const QString current = viewer_ != nullptr ? viewer_->currentPath() : QString();
+    if (current.isEmpty()) return;
+    if (QFileInfo(current).absoluteFilePath() == QFileInfo(out).absoluteFilePath()) return;
+    if (!QFile::copy(current, out)) {
+        QMessageBox::warning(this, TR("另存为失败"), TR("复制文件失败：%1").arg(out));
+        return;
+    }
+    appendLog(TR("已另存为 -> %1").arg(out));
+    statusBar()->showMessage(TR("已另存为: %1").arg(QFileInfo(out).fileName()), 4000);
+}
+
+void MainWindow::discardAnnotDraft() {
+    if (annotDraftPath_.isEmpty()) return;
+    const QString base = annotBasePath_;
+    const QString draft = annotDraftPath_;
+    annotDraftPath_.clear();
+    annotBasePath_.clear();
+    QFile::remove(draft);
+    if (viewer_ != nullptr && !base.isEmpty()) {
+        QString error;
+        if (!viewer_->openDocument(base, &error)) {
+            appendLog(TR("恢复原文档失败: ") + error);
+            viewer_->closeDocument();
+        }
+        refreshBookmarkTree(base);
+    }
+    if (auto* annotDialog = qobject_cast<AnnotDialog*>(editDialog_.data())) {
+        annotDialog->resetSource(base);
+    }
+}
+
+bool MainWindow::maybeSaveAnnotations() {
+    if (!hasUnsavedAnnotations()) return true;
+    const auto ret = QMessageBox::warning(
+        this, TR("有未保存的批注"),
+        TR("当前文档里的批注改动还没有保存。\n要先保存再继续吗？"),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (ret == QMessageBox::Cancel) return false;
+    if (ret == QMessageBox::Discard) {
+        discardAnnotDraft();
+        return true;
+    }
+    return saveDocument();
+}
+
+// 批注窗口每加一条都会走到这里：记草稿、立刻在预览里显示、原草稿删掉
+void MainWindow::onAnnotAdded(const QString& saveTarget, const QString& output, int page) {
+    if (annotBasePath_.isEmpty()) annotBasePath_ = saveTarget;
+    const QString old = annotDraftPath_;
+    annotDraftPath_ = output;
+
+    if (viewer_ != nullptr && viewer_->currentPath() != output) {
+        const int scroll = viewer_->verticalScrollValue();
+        QString error;
+        if (!viewer_->openDocument(output, &error)) {
+            appendLog(TR("刷新预览失败: ") + error);
+        } else {
+            if (page > 1) viewer_->showPage(page);
+            if (scroll >= 0) viewer_->setVerticalScrollValue(scroll);
+            refreshBookmarkTree(output);
+        }
+    }
+    if (!old.isEmpty() && old != output) QFile::remove(old);
+    statusBar()->showMessage(TR("批注已加入草稿（未保存），按 Ctrl+S 保存"), 5000);
+}
+
 void MainWindow::addBookmarkHere(int page) {
     if (bookmarkTree_ == nullptr || viewer_ == nullptr) return;
     if (bookmarkPath_.isEmpty()) {
@@ -1200,6 +1382,17 @@ void MainWindow::createMenus() {
     fileMenu->addAction(TR("添加文件…"), QKeySequence::Open, this, &MainWindow::addFiles);
     fileMenu->addAction(TR("移除选中"), this, &MainWindow::removeSelected);
     fileMenu->addAction(TR("清空列表"), this, &MainWindow::clearFiles);
+    fileMenu->addSeparator();
+    // 批注先落在临时草稿里，Ctrl+S 才写回当前文档；另存为可以换个文件
+    if (auto* saveAct = fileMenu->addAction(TR("保存"), QKeySequence::Save, this,
+                                            &MainWindow::saveDocument)) {
+        // 批注窗口是非模态的，焦点在它上面时 Ctrl+S 也要能保存
+        saveAct->setShortcutContext(Qt::ApplicationShortcut);
+    }
+    if (auto* saveAsAct = fileMenu->addAction(TR("另存为…"), QKeySequence::SaveAs, this,
+                                              &MainWindow::saveDocumentAs)) {
+        saveAsAct->setShortcutContext(Qt::ApplicationShortcut);
+    }
     fileMenu->addSeparator();
     // 打印放在「文件」里，快捷键沿用系统的 Ctrl+P；能力与预览都在打印窗口里
     fileMenu->addAction(TR("打印…"), QKeySequence::Print, this, &MainWindow::printPdf);
@@ -1259,6 +1452,7 @@ void MainWindow::createMenus() {
     editMenu->setObjectName(QStringLiteral("menuEditAnnot"));
     editMenu->addAction(TR("修改文字、图片…"), this, &MainWindow::openTextImage);
     editMenu->addAction(TR("注释批注…"), this, &MainWindow::openAnnot);
+    editMenu->addAction(TR("批注管理…"), this, &MainWindow::openAnnotManager);
     editMenu->addAction(TR("添加超链接…"), this, &MainWindow::openLink);
     editMenu->addAction(TR("查找替换…"), this, &MainWindow::openFindReplace);
     editMenu->addAction(TR("表单处理…"), this, &MainWindow::openForm);
@@ -1755,6 +1949,11 @@ void MainWindow::restoreViewState() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    // 有没保存的批注先问一句：保存 / 不保存 / 取消
+    if (!maybeSaveAnnotations()) {
+        event->ignore();
+        return;
+    }
     // 只记视图状态（面板显隐/停靠侧/日志高度/窗口几何），任务数据不落盘
     saveViewState();
     QMainWindow::closeEvent(event);
@@ -1859,6 +2058,10 @@ void MainWindow::openFilesFromCommandLine(const QStringList& paths) {
 
 void MainWindow::previewPath(const QString& path) {
     if (fileExt(path) != QStringLiteral("pdf")) return;
+    // 换文档前先处理未保存的批注；取消就停在当前文档
+    if (!annotDraftPath_.isEmpty() && path != annotDraftPath_) {
+        if (!maybeSaveAnnotations()) return;
+    }
     QString error;
     if (!viewer_->openDocument(path, &error)) {
         appendLog(TR("预览失败: ") + error);
@@ -2460,11 +2663,26 @@ void MainWindow::openTextImage() {
 void MainWindow::openAnnot() {
     const QString source = choosePdfSource();
     if (source.isEmpty()) return;
+    // 预览里可能挂着一份批注草稿：继续往草稿上加，保存目标仍是原文件
+    QString target = source;
+    if (!annotDraftPath_.isEmpty() && source == annotDraftPath_) {
+        target = annotBasePath_;
+    }
     auto* dlg = new AnnotDialog(converter_->pdfBackend(), source, viewer_, this);
+    dlg->setSaveTarget(target);
     connect(dlg, &AnnotDialog::logMessage, this, &MainWindow::appendLog);
+    connect(dlg, &AnnotDialog::annotAdded, this, &MainWindow::onAnnotAdded);
     connect(dlg, &QDialog::finished, this, [this]() {
         if (viewer_ != nullptr) viewer_->setSelectMode(false);
     });
+    presentEditDialog(editDialog_, dlg);
+}
+
+void MainWindow::openAnnotManager() {
+    const QString source = choosePdfSource();
+    if (source.isEmpty()) return;
+    auto* dlg = new AnnotManagerDialog(converter_->pdfBackend(), source, viewer_, this);
+    connect(dlg, &AnnotManagerDialog::logMessage, this, &MainWindow::appendLog);
     presentEditDialog(editDialog_, dlg);
 }
 

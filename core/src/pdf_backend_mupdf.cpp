@@ -286,14 +286,27 @@ public:
         char msg[512] = {0};
         bool failed = false;
         fz_pixmap* pix = nullptr;
+        fz_page* page = nullptr;
+        fz_var(pix);
+        fz_var(page);
         fz_try(ctx_) {
+            page = fz_load_page(ctx_, doc_, pageIndex);
+            // 别的软件写出来的批注未必带 /AP 外观流（常见于只写 /QuadPoints、/C 的生成器）。
+            // pdf_process_annot 碰到没有 /AP 的批注直接 return，页面上会一条都看不到。
+            // pdf_update_page 会给这类批注合成一份临时外观（local xref，不写回文件），
+            // 这样“读到的批注”和“看到的批注”才对得上。合成失败不影响页面本身渲染。
+            fz_try(ctx_) {
+                pdf_update_page(ctx_, pdf_page_from_fz_page(ctx_, page));
+            }
+            fz_catch(ctx_) { fz_report_error(ctx_); }
             fz_matrix ctm = fz_scale(z, z);
-            pix = fz_new_pixmap_from_page_number(ctx_, doc_, pageIndex, ctm, fz_device_rgb(ctx_), 0);
+            pix = fz_new_pixmap_from_page(ctx_, page, ctm, fz_device_rgb(ctx_), 0);
         }
         fz_catch(ctx_) {
             std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx_));
             failed = true;
         }
+        if (page != nullptr) fz_drop_page(ctx_, page);
         if (failed || pix == nullptr) {
             if (pix != nullptr) fz_drop_pixmap(ctx_, pix);
             return Status::error(ErrorCode::IoError, failed ? msg : pw::i18n::t("渲染失败"));
@@ -1998,48 +2011,64 @@ double estTextWidth(const std::string& text, double size) {
     return w;
 }
 
-// 给批注建一个"显示空间坐标"的外观（Form XObject），Matrix 用 inv∘flip，
-// 于是内容流里可以放心用左上原点、y 向下的坐标（跟 OCR 文字层同一套）。
-// 返回 true 表示成功；失败时调用方退回默认外观。
-bool setAnnotAppearanceFromDisp(fz_context* ctx, pdf_document* doc, pdf_annot* annot,
-                                const PageTransform& t, const RectD& r, fz_buffer* content,
-                                pdf_obj* fontRef, const char* fontName, double size) {
+// ---------------------------------------------------------------------------
+// 批注外观
+//
+// MuPDF 的批注几何 API（Rect / QuadPoints / L / InkList）吃的是「页面显示空间」
+// 坐标（原点左上、y 向下），内部自己乘 page_ctm 换成用户空间；所以几何一律传显示坐标。
+//
+// 但外观流（/AP）不一样：它和页面内容一样活在 PDF 用户空间（y 向上），
+// BBox 与内容都必须是用户空间绝对坐标，Matrix 用单位矩阵——这也是 MuPDF 自己
+// 合成外观（pdf_write_square_appearance 等）的做法。两者混用会导致内容和 BBox
+// 不在同一坐标系，批注被整块裁掉、页面上什么都看不到。
+// ---------------------------------------------------------------------------
+
+// 把一段内容流挂成批注的 /AP /N。bbox 与内容都是用户空间坐标。
+bool setAnnotAppearanceStream(fz_context* ctx, pdf_document* doc, pdf_annot* annot,
+                              const fz_rect& bbox, pdf_obj* res, fz_buffer* content) {
     bool ok = true;
+    fz_try(ctx) {
+        pdf_set_annot_appearance(ctx, annot, "N", nullptr, fz_identity, bbox, res, content);
+    }
+    fz_catch(ctx) { ok = false; }
+    return ok;
+}
+
+// 一张铺满 bbox 的图片外观（图片左下角贴 bbox 左下角）。
+bool setAnnotAppearanceWithImage(fz_context* ctx, pdf_document* doc, pdf_annot* annot,
+                                 const fz_rect& bbox, pdf_obj* imgRef) {
+    if (imgRef == nullptr) return false;
+    const float w = std::max(1.0f, bbox.x1 - bbox.x0);
+    const float h = std::max(1.0f, bbox.y1 - bbox.y0);
+
     pdf_obj* res = nullptr;
-    pdf_obj* appearance = nullptr;
+    fz_buffer* content = nullptr;
+    bool ok = true;
     fz_try(ctx) {
         res = pdf_new_dict(ctx, doc, 2);
-        pdf_obj* fonts = pdf_new_dict(ctx, doc, 1);
-        pdf_dict_puts(ctx, fonts, fontName, fontRef);
-        pdf_dict_put_drop(ctx, res, PDF_NAME(Font), fonts);
+        pdf_obj* xobjs = pdf_new_dict(ctx, doc, 1);
+        pdf_dict_puts(ctx, xobjs, "PwImg", imgRef);
+        pdf_dict_put_drop(ctx, res, PDF_NAME(XObject), xobjs);
 
-        // 本外观的 BBox 是 [0 0 w h] 的局部坐标系（内容里用左上原点、y 向下的局部坐标）。
-        // 外观矩阵的坐标系就是 annot 所在页面的用户空间，所以直接：局部(0,0) → 矩形左上角
-        // (x0, y1)，并把 y 翻过来。再叠一次页面逆变换会跑位（踩过一次）。
-        fz_matrix matrix = fz_make_matrix(1, 0, 0, -1, float(r.x0), float(r.y1));
-        fz_rect bbox = fz_make_rect(0, 0, float(r.x1 - r.x0), float(r.y1 - r.y0));
-        pdf_set_annot_appearance(ctx, annot, "N", nullptr, matrix, bbox, res, content);
-        (void)t;
-        (void)size;
-        (void)appearance;
+        content = fz_new_buffer(ctx, 128);
+        fz_append_printf(ctx, content, "q %.4f 0 0 %.4f %.4f %.4f cm /PwImg Do Q\n", w, h,
+                         bbox.x0, bbox.y0);
+        pdf_set_annot_appearance(ctx, annot, "N", nullptr, fz_identity, bbox, res, content);
     }
-    fz_catch(ctx) {
-        ok = false;
-    }
+    fz_always(ctx) { fz_drop_buffer(ctx, content); }
+    fz_catch(ctx) { ok = false; }
     if (res != nullptr) pdf_drop_obj(ctx, res);
     return ok;
 }
 
-// 把文本批注的内容渲染成一张透明底位图，作为它的外观 /XObject。
-// 为什么用图像而不是 PDF 文字：非嵌入 CJK 字体在部分阅读器里画不出来，
-// 而嵌入字体又会让文件背 19MB。渲染成图后中文一定能显示，体积也只有几十 KB。
-// 批注的 /Contents 里仍然保留原文，搜索与编辑照旧可用。
-pdf_obj* makeTextAnnotImage(fz_context* ctx, pdf_document* doc, const RectD& r,
+// 把文字渲染成一张位图当外观。为什么不用 PDF 文字：非嵌入 CJK 字体在部分阅读器里
+// 画不出来，嵌入字体又会让文件背十几 MB；渲染成图后中文一定能显示。
+// bg 为空表示透明底（印章用），否则铺这个底色（文本框用）。
+pdf_obj* makeTextAnnotImage(fz_context* ctx, pdf_document* doc, const fz_rect& ur,
                             const std::vector<std::string>& lines, double size,
-                            const float color[3]) {
-    const double wPt = std::max(1.0, r.x1 - r.x0);
-    const double hPt = std::max(1.0, r.y1 - r.y0);
-    // 每 pt 4 像素；再给个总量上限，避免超大批注框渲染出巨图
+                            const float color[3], const float* bg) {
+    const double wPt = std::max(1.0, static_cast<double>(ur.x1 - ur.x0));
+    const double hPt = std::max(1.0, static_cast<double>(ur.y1 - ur.y0));
     double scale = 4.0;
     if (wPt * scale > 2400.0) scale = 2400.0 / wPt;
     if (hPt * scale > 2400.0) scale = std::min(scale, 2400.0 / hPt);
@@ -2050,29 +2079,43 @@ pdf_obj* makeTextAnnotImage(fz_context* ctx, pdf_document* doc, const RectD& r,
 
     pdf_obj* imgRef = nullptr;
     fz_pixmap* pm = nullptr;
+    fz_pixmap* alpha = nullptr;
     fz_device* dev = nullptr;
     fz_text* text = nullptr;
     fz_image* img = nullptr;
+    fz_image* mask = nullptr;
     fz_font* font = nullptr;
+    fz_path* bgPath = nullptr;
 
     fz_try(ctx) {
         font = fz_new_cjk_font(ctx, FZ_ADOBE_GB);
         pm = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), fz_make_irect(0, 0, pw, ph),
-                                     nullptr, 0);
-        fz_clear_pixmap_with_value(ctx, pm, 255);  // 白底：位图外观不带透明通道，稳妥可读
+                                     nullptr, bg == nullptr ? 1 : 0);
+        if (bg == nullptr) {
+            fz_clear_pixmap(ctx, pm);  // 透明底
+        } else {
+            fz_clear_pixmap_with_value(ctx, pm, 255);
+        }
 
         dev = fz_new_draw_device(ctx, fz_identity, pm);
-        text = fz_new_text(ctx);
+        if (bg != nullptr) {
+            bgPath = fz_new_path(ctx);
+            fz_moveto(ctx, bgPath, 0, 0);
+            fz_lineto(ctx, bgPath, static_cast<float>(pw), 0);
+            fz_lineto(ctx, bgPath, static_cast<float>(pw), static_cast<float>(ph));
+            fz_lineto(ctx, bgPath, 0, static_cast<float>(ph));
+            fz_closepath(ctx, bgPath);
+            fz_fill_path(ctx, dev, bgPath, 0, fz_identity, fz_device_rgb(ctx), bg, 1.0f,
+                         fz_default_color_params);
+        }
 
-        // 用"左上原点、y 向下"的直观坐标摆放；trm 必须把字号也乘进去（MuPDF 的
-        // text rendering matrix 是完整的 em 变换，只给缩放会让字缩成 1pt 高）。
+        text = fz_new_text(ctx);
         const double padX = size * 0.25;
         const double padY = size * 0.2;
         const double lineHeight = size * 1.25;
         for (std::size_t i = 0; i < lines.size(); ++i) {
-            const double baseline = padY + size * 0.85 + i * lineHeight;
+            const double baseline = padY + size * 0.85 + static_cast<double>(i) * lineHeight;
             if (baseline > hPt - padY * 0.5) break;
-            // draw device 的设备空间本身就是 y 向下，所以 d 取正，字形才是正立的
             const float em = static_cast<float>(scale * size);
             fz_matrix trm = fz_make_matrix(em, 0, 0, em, static_cast<float>(padX * scale),
                                            static_cast<float>(baseline * scale));
@@ -2083,13 +2126,22 @@ pdf_obj* makeTextAnnotImage(fz_context* ctx, pdf_document* doc, const RectD& r,
                      fz_default_color_params);
         fz_close_device(ctx, dev);
 
-        img = fz_new_image_from_pixmap(ctx, pm, nullptr);
+        if (bg == nullptr) {
+            alpha = fz_new_pixmap_from_alpha_channel(ctx, pm);
+            mask = fz_new_image_from_pixmap(ctx, alpha, nullptr);
+            img = fz_new_image_from_pixmap(ctx, pm, mask);
+        } else {
+            img = fz_new_image_from_pixmap(ctx, pm, nullptr);
+        }
         imgRef = pdf_add_image(ctx, doc, img);
     }
     fz_always(ctx) {
+        fz_drop_path(ctx, bgPath);
         fz_drop_image(ctx, img);
+        fz_drop_image(ctx, mask);
         fz_drop_text(ctx, text);
         fz_drop_device(ctx, dev);
+        fz_drop_pixmap(ctx, alpha);
         fz_drop_pixmap(ctx, pm);
         fz_drop_font(ctx, font);
     }
@@ -2097,65 +2149,472 @@ pdf_obj* makeTextAnnotImage(fz_context* ctx, pdf_document* doc, const RectD& r,
     return imgRef;
 }
 
-// 生成外观：一张铺满批注框的图像。Matrix 同 setAnnotAppearanceFromDisp。
-bool setAnnotAppearanceWithImage(fz_context* ctx, pdf_document* doc, pdf_annot* annot,
-                                 const RectD& r, pdf_obj* imgRef) {
-    if (imgRef == nullptr) return false;
-    bool ok = true;
+// 标准图章名 → 章面上显示的文字（跟随界面语言）。自定义名原样返回。
+std::string stampDisplayText(const std::string& stampName) {
+    if (stampName.empty()) return std::string();
+    struct Pair {
+        const char* name;
+        const char* zh;
+    };
+    static const Pair kPairs[] = {
+        {"Approved", "已批准"},          {"Experimental", "实验性"},
+        {"NotApproved", "未批准"},       {"AsIs", "原样"},
+        {"Expired", "已过期"},           {"NotForPublicRelease", "不对外"},
+        {"Confidential", "机密"},        {"Final", "最终版"},
+        {"Sold", "已售出"},              {"Departmental", "部门"},
+        {"ForComment", "待批"},          {"TopSecret", "绝密"},
+        {"Draft", "草稿"},               {"ForPublicRelease", "可公开"},
+    };
+    for (const Pair& p : kPairs) {
+        if (stampName == p.name) return pw::i18n::t(p.zh);
+    }
+    return stampName;
+}
+
+// 印章外观：双线边框 + 居中文字，透明底（叠在原文上不挡字）。
+pdf_obj* makeStampAnnotImage(fz_context* ctx, pdf_document* doc, const fz_rect& ur,
+                             const std::string& text, const float color[3]) {
+    const double wPt = std::max(1.0, static_cast<double>(ur.x1 - ur.x0));
+    const double hPt = std::max(1.0, static_cast<double>(ur.y1 - ur.y0));
+    double scale = 4.0;
+    if (wPt * scale > 2000.0) scale = 2000.0 / wPt;
+    if (hPt * scale > 2000.0) scale = std::min(scale, 2000.0 / hPt);
+    if (scale < 1.0) scale = 1.0;
+
+    const int pw = std::max(2, static_cast<int>(wPt * scale + 0.5));
+    const int ph = std::max(2, static_cast<int>(hPt * scale + 0.5));
+
+    pdf_obj* imgRef = nullptr;
+    fz_pixmap* pm = nullptr;
+    fz_pixmap* alpha = nullptr;
+    fz_device* dev = nullptr;
+    fz_text* txt = nullptr;
+    fz_path* path = nullptr;
+    fz_stroke_state* stroke = nullptr;
+    fz_image* img = nullptr;
+    fz_image* mask = nullptr;
+    fz_font* font = nullptr;
+
+    fz_try(ctx) {
+        font = fz_new_cjk_font(ctx, FZ_ADOBE_GB);
+        pm = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), fz_make_irect(0, 0, pw, ph),
+                                     nullptr, 1);
+        fz_clear_pixmap(ctx, pm);
+        dev = fz_new_draw_device(ctx, fz_identity, pm);
+        stroke = fz_new_stroke_state(ctx);
+
+        const float m = static_cast<float>(2.0 * scale);
+        const float edge = static_cast<float>(pw) - m;
+        const float bottom = static_cast<float>(ph) - m;
+
+        path = fz_new_path(ctx);
+        fz_moveto(ctx, path, m, m);
+        fz_lineto(ctx, path, edge, m);
+        fz_lineto(ctx, path, edge, bottom);
+        fz_lineto(ctx, path, m, bottom);
+        fz_closepath(ctx, path);
+        stroke->linewidth = static_cast<float>(std::max(1.0, 1.4 * scale));
+        stroke->linejoin = FZ_LINEJOIN_MITER;
+        fz_stroke_path(ctx, dev, path, stroke, fz_identity, fz_device_rgb(ctx), color, 1.0f,
+                       fz_default_color_params);
+        fz_drop_path(ctx, path);
+        path = nullptr;
+
+        const float m2 = static_cast<float>(2.0 * scale) + static_cast<float>(2.2 * scale);
+        path = fz_new_path(ctx);
+        fz_moveto(ctx, path, m2, m2);
+        fz_lineto(ctx, path, static_cast<float>(pw) - m2, m2);
+        fz_lineto(ctx, path, static_cast<float>(pw) - m2, static_cast<float>(ph) - m2);
+        fz_lineto(ctx, path, m2, static_cast<float>(ph) - m2);
+        fz_closepath(ctx, path);
+        stroke->linewidth = static_cast<float>(std::max(0.7, 0.6 * scale));
+        fz_stroke_path(ctx, dev, path, stroke, fz_identity, fz_device_rgb(ctx), color, 1.0f,
+                       fz_default_color_params);
+
+        if (!text.empty()) {
+            const double unitW = std::max(1.0, estTextWidth(text, 1.0));
+            double sizePx = std::min(ph * 0.52, (pw - 6.5 * scale) / unitW);
+            if (sizePx < 7.0 * scale) sizePx = std::min(ph * 0.6, 7.0 * scale);
+            if (sizePx < 1.0) sizePx = 1.0;
+            const double textW = unitW * sizePx;
+            const double x = (pw - textW) / 2.0;
+            const double baseline = (ph + sizePx * 0.72) / 2.0;
+
+            txt = fz_new_text(ctx);
+            fz_matrix trm = fz_make_matrix(static_cast<float>(sizePx), 0, 0,
+                                           static_cast<float>(sizePx),
+                                           static_cast<float>(x),
+                                           static_cast<float>(baseline));
+            fz_show_string(ctx, txt, font, trm, text.c_str(), 0, 0, FZ_BIDI_LTR, FZ_LANG_UNSET);
+            fz_fill_text(ctx, dev, txt, fz_identity, fz_device_rgb(ctx), color, 1.0f,
+                         fz_default_color_params);
+        }
+        fz_close_device(ctx, dev);
+
+        alpha = fz_new_pixmap_from_alpha_channel(ctx, pm);
+        mask = fz_new_image_from_pixmap(ctx, alpha, nullptr);
+        img = fz_new_image_from_pixmap(ctx, pm, mask);
+        imgRef = pdf_add_image(ctx, doc, img);
+    }
+    fz_always(ctx) {
+        fz_drop_stroke_state(ctx, stroke);
+        fz_drop_path(ctx, path);
+        fz_drop_image(ctx, img);
+        fz_drop_image(ctx, mask);
+        fz_drop_text(ctx, txt);
+        fz_drop_device(ctx, dev);
+        fz_drop_pixmap(ctx, alpha);
+        fz_drop_pixmap(ctx, pm);
+        fz_drop_font(ctx, font);
+    }
+    fz_catch(ctx) { imgRef = nullptr; }
+    return imgRef;
+}
+
+// 矢量形状（矩形 / 圆形 / 线条）的内容流。坐标是用户空间绝对坐标（y 向上），
+// 与 BBox 同一坐标系。
+fz_buffer* buildShapeContent(fz_context* ctx, AnnotKind kind, const fz_rect& ur,
+                             const float stroke[3], bool hasFill, const float fill[3],
+                             double borderWidth, fz_point a, fz_point b) {
+    fz_buffer* buf = fz_new_buffer(ctx, 256);
+    const double w = std::max(0.5, static_cast<double>(ur.x1 - ur.x0));
+    const double h = std::max(0.5, static_cast<double>(ur.y1 - ur.y0));
+    const double lw = borderWidth > 0.0 ? borderWidth : (kind == AnnotKind::Line ? 2.0 : 1.5);
+    const double inset = std::min(lw * 0.5, std::min(w, h) * 0.45);
+
+    fz_append_printf(ctx, buf, "q\n");
+    if (kind == AnnotKind::Square) {
+        const double x = ur.x0 + inset;
+        const double y = ur.y0 + inset;
+        const double bw = w - 2 * inset;
+        const double bh = h - 2 * inset;
+        if (hasFill) {
+            fz_append_printf(ctx, buf, "%.4f %.4f %.4f rg\n", fill[0], fill[1], fill[2]);
+            fz_append_printf(ctx, buf, "%.3f %.3f %.3f %.3f re f\n", x, y, bw, bh);
+        }
+        fz_append_printf(ctx, buf, "%.4f %.4f %.4f RG\n%.3f w\n0 J\n", stroke[0], stroke[1],
+                         stroke[2], lw);
+        fz_append_printf(ctx, buf, "%.3f %.3f %.3f %.3f re S\n", x, y, bw, bh);
+    } else if (kind == AnnotKind::Circle) {
+        const double cx = ur.x0 + w / 2.0;
+        const double cy = ur.y0 + h / 2.0;
+        const double rx = std::max(0.5, w / 2.0 - inset);
+        const double ry = std::max(0.5, h / 2.0 - inset);
+        const double k = 0.5522847498;
+        char path[512];
+        std::snprintf(path, sizeof(path),
+                      "%.3f %.3f m\n"
+                      "%.3f %.3f %.3f %.3f %.3f %.3f c\n"
+                      "%.3f %.3f %.3f %.3f %.3f %.3f c\n"
+                      "%.3f %.3f %.3f %.3f %.3f %.3f c\n"
+                      "%.3f %.3f %.3f %.3f %.3f %.3f c\nh\n",
+                      cx + rx, cy, cx + rx, cy + ry * k, cx + rx * k, cy + ry, cx, cy + ry,
+                      cx - rx * k, cy + ry, cx - rx, cy + ry * k, cx - rx, cy, cx - rx,
+                      cy - ry * k, cx - rx * k, cy - ry, cx, cy - ry, cx + rx * k, cy - ry,
+                      cx + rx, cy - ry * k, cx + rx, cy);
+        if (hasFill) {
+            fz_append_printf(ctx, buf, "%.4f %.4f %.4f rg\n%s f\n", fill[0], fill[1], fill[2],
+                             path);
+        }
+        fz_append_printf(ctx, buf, "%.4f %.4f %.4f RG\n%.3f w\n1 J\n%s S\n", stroke[0],
+                         stroke[1], stroke[2], lw, path);
+    } else if (kind == AnnotKind::Line) {
+        fz_append_printf(ctx, buf, "%.4f %.4f %.4f RG\n%.3f w\n1 J\n1 j\n", stroke[0],
+                         stroke[1], stroke[2], lw);
+        fz_append_printf(ctx, buf, "%.3f %.3f m %.3f %.3f l S\n", a.x, a.y, b.x, b.y);
+    }
+    fz_append_printf(ctx, buf, "Q\n");
+    return buf;
+}
+
+// 把「矩形 / 圆形 / 线条」的外观写进批注。
+bool applyShapeAppearance(fz_context* ctx, pdf_document* doc, pdf_annot* annot, AnnotKind kind,
+                          const fz_rect& ur, const float stroke[3], bool hasFill,
+                          const float fill[3], double borderWidth, fz_point a, fz_point b) {
     pdf_obj* res = nullptr;
-    fz_buffer* content = nullptr;
-    fz_try(ctx) {
-        res = pdf_new_dict(ctx, doc, 2);
-        pdf_obj* xobjs = pdf_new_dict(ctx, doc, 1);
-        pdf_dict_puts(ctx, xobjs, "PwImg", imgRef);
-        pdf_dict_put_drop(ctx, res, PDF_NAME(XObject), xobjs);
-
-        const double w = std::max(1.0, r.x1 - r.x0);
-        const double h = std::max(1.0, r.y1 - r.y0);
-        content = fz_new_buffer(ctx, 128);
-        fz_append_printf(ctx, content, "q %.2f 0 0 %.2f 0 0 cm /PwImg Do Q\n", w, h);
-
-        fz_matrix matrix = fz_make_matrix(1, 0, 0, -1, float(r.x0), float(r.y1));
-        fz_rect bbox = fz_make_rect(0, 0, float(w), float(h));
-        pdf_set_annot_appearance(ctx, annot, "N", nullptr, matrix, bbox, res, content);
-    }
-    fz_always(ctx) { fz_drop_buffer(ctx, content); }
-    fz_catch(ctx) { ok = false; }
-    if (res != nullptr) pdf_drop_obj(ctx, res);
-    return ok;
-}
-
-// 把字体挂进 AcroForm 的 /DR /Font，键名就是 /DA 里引用的名字。
-// 文本批注（FreeText）靠它让 MuPDF 合成中文外观，而不必嵌入字体程序。
-bool registerAnnotFont(fz_context* ctx, pdf_document* doc, pdf_obj* fontRef, const char* name) {
+    fz_buffer* buf = nullptr;
     bool ok = true;
     fz_try(ctx) {
-        pdf_obj* root = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Root));
-        if (root == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, pw::i18n::t("PDF 缺少 /Root"));
-        pdf_obj* acro = pdf_dict_get(ctx, root, PDF_NAME(AcroForm));
-        if (acro == nullptr) {
-            acro = pdf_new_dict(ctx, doc, 3);
-            pdf_dict_put_drop(ctx, root, PDF_NAME(AcroForm), acro);
-        }
-        pdf_obj* dr = pdf_dict_get(ctx, acro, PDF_NAME(DR));
-        if (dr == nullptr) {
-            dr = pdf_new_dict(ctx, doc, 2);
-            pdf_dict_put_drop(ctx, acro, PDF_NAME(DR), dr);
-        }
-        pdf_obj* fonts = pdf_dict_get(ctx, dr, PDF_NAME(Font));
-        if (fonts == nullptr) {
-            fonts = pdf_new_dict(ctx, doc, 2);
-            pdf_dict_put_drop(ctx, dr, PDF_NAME(Font), fonts);
-        }
-        if (pdf_dict_get(ctx, fonts, pdf_new_name(ctx, name)) == nullptr) {
-            pdf_dict_puts_drop(ctx, fonts, name, pdf_keep_obj(ctx, fontRef));
-        }
+        res = pdf_new_dict(ctx, doc, 0);
+        buf = buildShapeContent(ctx, kind, ur, stroke, hasFill, fill, borderWidth, a, b);
     }
     fz_catch(ctx) { ok = false; }
+    if (ok) ok = setAnnotAppearanceStream(ctx, doc, annot, ur, res, buf);
+    if (res != nullptr) pdf_drop_obj(ctx, res);
+    fz_drop_buffer(ctx, buf);
     return ok;
 }
 
-// 批注主流程：打开源 → 逐条加批注 → 另存。原页内容不改，批注是叠加对象。
+// Line 不在 MuPDF 的 rect_subtypes 里，pdf_set_annot_rect 会直接抛异常，
+// pdf_set_annot_line 也只写 /L 不写 /Rect。/Rect 缺失时 pdf_annot_transform
+// 拿不到落位框，整条外观流会被丢掉，页面什么都看不见——这里直接补写 /Rect。
+void setLineAnnotRect(fz_context* ctx, pdf_annot* annot, const fz_rect& userBox) {
+    pdf_dict_put_rect(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(Rect), userBox);
+    pdf_dirty_annot(ctx, annot);
+}
+
+// 文本框外观：文字按框宽折行，渲染成图。
+bool applyFreeTextAppearance(fz_context* ctx, pdf_document* doc, pdf_annot* annot,
+                             const fz_rect& ur, const std::string& body,
+                             const float color[3], const float* bg) {
+    const double boxW = std::max(1.0, static_cast<double>(ur.x1 - ur.x0));
+    const double boxH = std::max(1.0, static_cast<double>(ur.y1 - ur.y0));
+    double size = std::max(6.0, std::min(24.0, boxH * 0.9));
+    const double padX = size * 0.25;
+    const double maxWidth = std::max(size, boxW - 4 * padX);
+
+    std::vector<std::string> lines;
+    std::string line;
+    double lineWidth = 0.0;
+    for (std::uint32_t cp : utf8Codepoints(body)) {
+        if (cp == '\n' || cp == '\r') {
+            lines.push_back(line);
+            line.clear();
+            lineWidth = 0.0;
+            continue;
+        }
+        const double adv = (cp >= 0x2E80) ? size : size * 0.62;
+        if (lineWidth + adv > maxWidth && !line.empty()) {
+            lines.push_back(line);
+            line.clear();
+            lineWidth = 0.0;
+        }
+        appendUtf8(&line, static_cast<int>(cp));
+        lineWidth += adv;
+    }
+    if (!line.empty()) lines.push_back(line);
+
+    pdf_obj* imgRef = nullptr;
+    bool ok = true;
+    fz_try(ctx) { imgRef = makeTextAnnotImage(ctx, doc, ur, lines, size, color, bg); }
+    fz_catch(ctx) { imgRef = nullptr; }
+    if (imgRef != nullptr) {
+        ok = setAnnotAppearanceWithImage(ctx, doc, annot, ur, imgRef);
+        pdf_drop_obj(ctx, imgRef);
+    } else {
+        ok = false;
+    }
+    return ok;
+}
+
+// 印章外观：优先用调用方给的图片，其次用已有的外观图片（改大小时不重新读盘），
+// 最后才按章面文字现画一张。
+bool applyStampAppearance(fz_context* ctx, pdf_document* doc, pdf_annot* annot,
+                          const fz_rect& ur, const std::string& text, const float stroke[3],
+                          pdf_obj* imageRef) {
+    pdf_obj* imgRef = imageRef;
+    bool own = false;
+    bool ok = true;
+    if (imgRef == nullptr && !text.empty()) {
+        fz_try(ctx) { imgRef = makeStampAnnotImage(ctx, doc, ur, text, stroke); }
+        fz_catch(ctx) { imgRef = nullptr; }
+        own = imgRef != nullptr;
+    }
+    if (imgRef != nullptr) {
+        ok = setAnnotAppearanceWithImage(ctx, doc, annot, ur, imgRef);
+        if (own) pdf_drop_obj(ctx, imgRef);
+    } else {
+        ok = false;
+    }
+    return ok;
+}
+
+// 颜色：n=0（未设置）返回空串；1/3/4 分量都转成 #RRGGBB。
+std::string colorHexFromAnnot(int n, const float c[4]) {
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    if (n == 1) {
+        r = g = b = c[0];
+    } else if (n == 3) {
+        r = c[0];
+        g = c[1];
+        b = c[2];
+    } else if (n == 4) {
+        const float k = c[3];
+        r = (1.0f - c[0]) * (1.0f - k);
+        g = (1.0f - c[1]) * (1.0f - k);
+        b = (1.0f - c[2]) * (1.0f - k);
+    } else {
+        return std::string();
+    }
+    const int ri = static_cast<int>(std::lround(std::max(0.0f, std::min(1.0f, r)) * 255.0f));
+    const int gi = static_cast<int>(std::lround(std::max(0.0f, std::min(1.0f, g)) * 255.0f));
+    const int bi = static_cast<int>(std::lround(std::max(0.0f, std::min(1.0f, b)) * 255.0f));
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", ri, gi, bi);
+    return std::string(buf);
+}
+
+bool kindToPdf(AnnotKind kind, enum pdf_annot_type* outType) {
+    switch (kind) {
+        case AnnotKind::Highlight: *outType = PDF_ANNOT_HIGHLIGHT; return true;
+        case AnnotKind::Underline: *outType = PDF_ANNOT_UNDERLINE; return true;
+        case AnnotKind::StrikeOut: *outType = PDF_ANNOT_STRIKE_OUT; return true;
+        case AnnotKind::Squiggly: *outType = PDF_ANNOT_SQUIGGLY; return true;
+        case AnnotKind::Note: *outType = PDF_ANNOT_TEXT; return true;
+        case AnnotKind::FreeText: *outType = PDF_ANNOT_FREE_TEXT; return true;
+        case AnnotKind::Ink: *outType = PDF_ANNOT_INK; return true;
+        case AnnotKind::Square: *outType = PDF_ANNOT_SQUARE; return true;
+        case AnnotKind::Circle: *outType = PDF_ANNOT_CIRCLE; return true;
+        case AnnotKind::Line: *outType = PDF_ANNOT_LINE; return true;
+        case AnnotKind::Stamp: *outType = PDF_ANNOT_STAMP; return true;
+        default: return false;
+    }
+}
+
+AnnotKind kindFromPdf(enum pdf_annot_type type) {
+    switch (type) {
+        case PDF_ANNOT_HIGHLIGHT: return AnnotKind::Highlight;
+        case PDF_ANNOT_UNDERLINE: return AnnotKind::Underline;
+        case PDF_ANNOT_STRIKE_OUT: return AnnotKind::StrikeOut;
+        case PDF_ANNOT_SQUIGGLY: return AnnotKind::Squiggly;
+        case PDF_ANNOT_TEXT: return AnnotKind::Note;
+        case PDF_ANNOT_FREE_TEXT: return AnnotKind::FreeText;
+        case PDF_ANNOT_INK: return AnnotKind::Ink;
+        case PDF_ANNOT_SQUARE: return AnnotKind::Square;
+        case PDF_ANNOT_CIRCLE: return AnnotKind::Circle;
+        case PDF_ANNOT_LINE: return AnnotKind::Line;
+        case PDF_ANNOT_STAMP: return AnnotKind::Stamp;
+        default: return AnnotKind::Unknown;
+    }
+}
+
+bool isMarkupKind(AnnotKind kind) {
+    return kind == AnnotKind::Highlight || kind == AnnotKind::Underline ||
+           kind == AnnotKind::StrikeOut || kind == AnnotKind::Squiggly;
+}
+
+RectD rectFromFzNorm(const fz_rect& r) {
+    RectD out;
+    out.x0 = r.x0;
+    out.y0 = r.y0;
+    out.x1 = r.x1;
+    out.y1 = r.y1;
+    if (out.x1 < out.x0) std::swap(out.x0, out.x1);
+    if (out.y1 < out.y0) std::swap(out.y0, out.y1);
+    return out;
+}
+
+fz_rect fzRectFromDisp(const RectD& r) {
+    return fz_make_rect(static_cast<float>(std::min(r.x0, r.x1)),
+                        static_cast<float>(std::min(r.y0, r.y1)),
+                        static_cast<float>(std::max(r.x0, r.x1)),
+                        static_cast<float>(std::max(r.y0, r.y1)));
+}
+
+fz_point pointToUser(const PageTransform& t, double x, double y) {
+    return fz_transform_point(fz_make_point(static_cast<float>(x), static_cast<float>(y)), t.inv);
+}
+
+// 读一条批注的当前状态（坐标统一换成显示空间）。
+// 读不出来的字段保持默认值；不会因为某个字段缺失而整条失败。
+AnnotInfo readAnnotInfo(fz_context* ctx, pdf_annot* annot, int pageIndex) {
+    AnnotInfo info;
+    info.page = pageIndex;
+    info.id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
+    info.kind = kindFromPdf(pdf_annot_type(ctx, annot));
+
+    // pdf_bound_annot 返回的就是显示空间矩形（内部已经乘过 page_ctm）
+    info.rect = rectFromFzNorm(pdf_bound_annot(ctx, annot));
+    if (pdf_annot_has_rect(ctx, annot)) {
+        // 能直接改框的类型（矩形/圆形/文本框/印章/便签）读设计框：它不含 /RD 外扩，
+        // 和新建时传进来的坐标一套，UI 改一次再存才不会越改越大。
+        info.rect = rectFromFzNorm(pdf_annot_rect(ctx, annot));
+    }
+
+    const char* contents = pdf_annot_contents(ctx, annot);
+    if (contents != nullptr) info.text = contents;
+    const char* author = pdf_annot_author(ctx, annot);
+    if (author != nullptr) info.author = author;
+    info.opacity = pdf_annot_opacity(ctx, annot);
+    // 印章、便签这些没有 /BS，直接问线宽会抛异常
+    info.borderWidth = pdf_annot_has_border(ctx, annot) ? pdf_annot_border_width(ctx, annot) : 0.0;
+
+    int n = 0;
+    float c[4] = {0, 0, 0, 0};
+    pdf_annot_color(ctx, annot, &n, c);
+    info.colorHex = colorHexFromAnnot(n, c);
+    if (pdf_annot_has_interior_color(ctx, annot)) {
+        n = 0;
+        pdf_annot_interior_color(ctx, annot, &n, c);
+        info.fillColorHex = colorHexFromAnnot(n, c);
+    }
+
+    if (info.kind == AnnotKind::Line && pdf_annot_has_line(ctx, annot)) {
+        fz_point a = fz_make_point(0, 0);
+        fz_point bb = fz_make_point(0, 0);
+        pdf_annot_line(ctx, annot, &a, &bb);
+        info.lineStart = PointD{a.x, a.y};
+        info.lineEnd = PointD{bb.x, bb.y};
+    }
+
+    if (info.kind == AnnotKind::Stamp) {
+        pdf_obj* name = pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(Name));
+        if (pdf_is_string(ctx, name)) info.stampName = pdf_to_text_string(ctx, name);
+    }
+
+    if (info.kind == AnnotKind::Ink && pdf_annot_has_ink_list(ctx, annot)) {
+        const int strokes = pdf_annot_ink_list_count(ctx, annot);
+        for (int i = 0; i < strokes; ++i) {
+            const int count = pdf_annot_ink_list_stroke_count(ctx, annot, i);
+            std::vector<PointD> path;
+            path.reserve(static_cast<std::size_t>(std::max(0, count)));
+            for (int k = 0; k < count; ++k) {
+                fz_point p = pdf_annot_ink_list_stroke_vertex(ctx, annot, i, k);
+                path.push_back(PointD{p.x, p.y});
+            }
+            if (!path.empty()) info.inkPaths.push_back(std::move(path));
+        }
+    }
+    return info;
+}
+
+// 按对象号找批注；找到时 *outPage 保持加载状态，调用方负责 pdf_drop_page。
+pdf_annot* findAnnotById(fz_context* ctx, pdf_document* doc, int id, int* pageIndexOut,
+                         pdf_page** outPage) {
+    *outPage = nullptr;
+    if (pageIndexOut != nullptr) *pageIndexOut = -1;
+    if (id <= 0) return nullptr;
+    const int pageCount = pdf_count_pages(ctx, doc);
+    for (int i = 0; i < pageCount; ++i) {
+        pdf_page* page = nullptr;
+        pdf_annot* hit = nullptr;
+        fz_try(ctx) {
+            page = pdf_load_page(ctx, doc, i);
+            for (pdf_annot* a = pdf_first_annot(ctx, page); a != nullptr;
+                 a = pdf_next_annot(ctx, a)) {
+                if (pdf_to_num(ctx, pdf_annot_obj(ctx, a)) == id) {
+                    hit = a;
+                    break;
+                }
+            }
+        }
+        fz_catch(ctx) {
+            if (page != nullptr) pdf_drop_page(ctx, page);
+            fz_rethrow(ctx);
+        }
+        if (hit != nullptr) {
+            *outPage = page;
+            if (pageIndexOut != nullptr) *pageIndexOut = i;
+            return hit;
+        }
+        if (page != nullptr) pdf_drop_page(ctx, page);
+    }
+    return nullptr;
+}
+
+// 取批注现有外观里的图片资源（印章改大小时复用，不重新读盘）。
+pdf_obj* stampImageFromAppearance(fz_context* ctx, pdf_annot* annot) {
+    pdf_obj* ap = pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(AP));
+    pdf_obj* normal = pdf_dict_get(ctx, ap, PDF_NAME(N));
+    pdf_obj* res = pdf_dict_get(ctx, normal, PDF_NAME(Resources));
+    pdf_obj* xobjs = pdf_dict_get(ctx, res, PDF_NAME(XObject));
+    pdf_obj* img = pdf_dict_gets(ctx, xobjs, "PwImg");
+    return pdf_is_stream(ctx, img) ? img : nullptr;
+}
+
+// 新建批注的主流程：打开源 → 逐条加批注 → 另存。原页内容不改，批注是叠加对象。
 Status writeAnnots(fz_context* ctx, const fs::path& input, const fs::path& output,
                    const std::vector<AnnotSpec>& annots, const std::string& password) {
     if (annots.empty()) return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("没有要添加的批注"));
@@ -2163,18 +2622,13 @@ Status writeAnnots(fz_context* ctx, const fs::path& input, const fs::path& outpu
     char msg[512] = {0};
     bool failed = false;
     pdf_document* doc = nullptr;
-    fz_font* font = nullptr;       // 只在需要自定义外观（文本框）时才建
-    pdf_obj* fontRef = nullptr;
 
     fz_try(ctx) {
         doc = openPdfDocU8(ctx, input);
         if (doc == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, pw::i18n::t("无法打开源 PDF"));
-        if (fz_needs_password(ctx, reinterpret_cast<fz_document*>(doc))) {
-            if (password.empty()) fz_throw(ctx, FZ_ERROR_GENERIC, pw::i18n::t("文档已加密，需要密码"));
-            if (!fz_authenticate_password(ctx, reinterpret_cast<fz_document*>(doc),
-                                          password.c_str())) {
-                fz_throw(ctx, FZ_ERROR_GENERIC, pw::i18n::t("文档已加密，密码错误"));
-            }
+        std::string why;
+        if (!authenticatePdf(ctx, doc, password, &why)) {
+            fz_throw(ctx, FZ_ERROR_GENERIC, "%s", why.c_str());
         }
     }
     fz_catch(ctx) {
@@ -2190,144 +2644,186 @@ Status writeAnnots(fz_context* ctx, const fs::path& input, const fs::path& outpu
     for (const AnnotSpec& spec : annots) {
         if (failed) break;
         if (spec.page < 0 || spec.page >= pageCount) {
-            std::snprintf(msg, sizeof(msg), pw::i18n::t("第 %d 页越界（共 %d 页）"), spec.page + 1, pageCount);
+            std::snprintf(msg, sizeof(msg), pw::i18n::t("第 %d 页越界（共 %d 页）"), spec.page + 1,
+                          pageCount);
             failed = true;
             break;
         }
-        if (spec.kind != AnnotKind::Ink && spec.kind != AnnotKind::Note && spec.rect.empty()) {
+        if (spec.kind == AnnotKind::Unknown) {
+            std::snprintf(msg, sizeof(msg), "%s", pw::i18n::t("不支持的批注类型"));
+            failed = true;
+            break;
+        }
+
+        RectD rect = spec.rect;
+        if (rect.x1 < rect.x0) std::swap(rect.x0, rect.x1);
+        if (rect.y1 < rect.y0) std::swap(rect.y0, rect.y1);
+
+        // 线条允许只给两个端点；此时 Rect 由端点撑出来
+        PointD lineA = spec.lineStart;
+        PointD lineB = spec.lineEnd;
+        if (spec.kind == AnnotKind::Line) {
+            const bool noEnds = lineA.x == 0.0 && lineA.y == 0.0 && lineB.x == 0.0 &&
+                                lineB.y == 0.0;
+            if (noEnds) {
+                lineA = PointD{rect.x0, rect.y0};
+                lineB = PointD{rect.x1, rect.y1};
+            }
+            const double lw = spec.borderWidth > 0.0 ? spec.borderWidth : 2.0;
+            RectD box;
+            box.x0 = std::min(lineA.x, lineB.x) - lw;
+            box.y0 = std::min(lineA.y, lineB.y) - lw;
+            box.x1 = std::max(lineA.x, lineB.x) + lw;
+            box.y1 = std::max(lineA.y, lineB.y) + lw;
+            rect = box;
+        }
+
+        const bool needRect = spec.kind != AnnotKind::Ink && spec.kind != AnnotKind::Note;
+        if (needRect && rect.empty()) {
             std::snprintf(msg, sizeof(msg), pw::i18n::t("第 %d 页批注区域为空"), spec.page + 1);
             failed = true;
             break;
         }
 
         pdf_page* page = nullptr;
-        pdf_annot* annot = nullptr;
         bool skipUpdate = false;
         fz_try(ctx) {
             page = pdf_load_page(ctx, doc, spec.page);
-            pdf_obj* pageobj = pdf_lookup_page_obj(ctx, doc, spec.page);
-            PageTransform t = pageTransform(ctx, pageobj);
+            // 几何 API 吃显示坐标；外观流要用户坐标，两套都准备好
+            const fz_rect urDisp = fz_make_rect(
+                static_cast<float>(rect.x0), static_cast<float>(rect.y0),
+                static_cast<float>(rect.x1), static_cast<float>(rect.y1));
+            const PageTransform t = pageTransform(ctx, pdf_lookup_page_obj(ctx, doc, spec.page));
+            const fz_rect ur = rectToUser(t, rect);
 
             enum pdf_annot_type type = PDF_ANNOT_HIGHLIGHT;
-            switch (spec.kind) {
-                case AnnotKind::Highlight: type = PDF_ANNOT_HIGHLIGHT; break;
-                case AnnotKind::Underline: type = PDF_ANNOT_UNDERLINE; break;
-                case AnnotKind::StrikeOut: type = PDF_ANNOT_STRIKE_OUT; break;
-                case AnnotKind::Squiggly: type = PDF_ANNOT_SQUIGGLY; break;
-                case AnnotKind::Note: type = PDF_ANNOT_TEXT; break;
-                case AnnotKind::FreeText: type = PDF_ANNOT_FREE_TEXT; break;
-                case AnnotKind::Ink: type = PDF_ANNOT_INK; break;
+            if (!kindToPdf(spec.kind, &type)) {
+                fz_throw(ctx, FZ_ERROR_ARGUMENT, "%s", pw::i18n::t("不支持的批注类型"));
             }
-            annot = pdf_create_annot(ctx, page, type);
+            pdf_annot* annot = pdf_create_annot(ctx, page, type);
 
-            // 高亮/下划线/删除线/波浪线只有 QuadPoints，Rect 由 quad 自己推导，
-            // 此时调 pdf_set_annot_rect 会被 MuPDF 拒绝（"have no Rect property"）。
-            const bool quadKind = spec.kind == AnnotKind::Highlight ||
-                                  spec.kind == AnnotKind::Underline ||
-                                  spec.kind == AnnotKind::StrikeOut ||
-                                  spec.kind == AnnotKind::Squiggly ||
-                                  spec.kind == AnnotKind::Ink;  // Ink 只有 InkList，同样没有 Rect
-            if (!quadKind) {
-                pdf_set_annot_rect(ctx, annot, rectToUser(t, spec.rect));
+            // 颜色：没给就用各类的默认色
+            float color[3] = {0.878f, 0.192f, 0.192f};  // #E03131
+            if (spec.kind == AnnotKind::Highlight) {
+                color[0] = 1.0f;
+                color[1] = 0.83f;
+                color[2] = 0.0f;
             }
+            const bool hasColor = !spec.colorHex.empty() && parseColorHex(spec.colorHex, color);
+            (void)hasColor;
+            float fill[3] = {1.0f, 1.0f, 1.0f};
+            const bool hasFill =
+                !spec.fillColorHex.empty() && parseColorHex(spec.fillColorHex, fill);
 
-            switch (spec.kind) {
-                case AnnotKind::Highlight:
-                case AnnotKind::Underline:
-                case AnnotKind::StrikeOut:
-                case AnnotKind::Squiggly: {
-                    fz_quad q = quadFromDisp(t, spec.rect);
-                    pdf_set_annot_quad_points(ctx, annot, 1, &q);
-                } break;
-                case AnnotKind::Note: {
-                    pdf_set_annot_contents(ctx, annot, spec.text.c_str());
-                    pdf_set_annot_icon_name(ctx, annot, "Comment");
-                } break;
-                case AnnotKind::Ink: {
-                    // 手绘：所有折线首尾拼成一整串，用 count 数组切段
-                    std::vector<int> counts;
-                    std::vector<fz_point> pts;
-                    for (const auto& path : spec.inkPaths) {
-                        if (path.size() < 2) continue;
-                        counts.push_back(static_cast<int>(path.size()));
-                        for (const PointD& p : path) {
-                            pts.push_back(fz_transform_point(fz_make_point(p.x, p.y), t.inv));
-                        }
-                    }
-                    if (!counts.empty()) {
-                        pdf_set_annot_ink_list(ctx, annot, static_cast<int>(counts.size()),
-                                               counts.data(), pts.data());
-                    }
-                    if (!spec.colorHex.empty()) {
-                        float c[3];
-                        if (parseColorHex(spec.colorHex, c)) {
-                            pdf_set_annot_color(ctx, annot, 3, c);
-                        } else {
-                            float def[3] = {1.0f, 0.0f, 0.0f};
-                            pdf_set_annot_color(ctx, annot, 3, def);
-                        }
-                    }
-                } break;
-                case AnnotKind::FreeText: {
-                    // 文本框：默认外观的字体是 Helv，画不出中文；嵌入 CJK 字体又会让文件暴涨。
-                    // 所以把文字渲染成透明底位图挂成外观（见 makeTextAnnotImage），
-                    // 批注的 /Contents 仍保存原文，搜索与再编辑照旧。
-                    const double size =
-                        std::max(6.0, std::min(24.0, (spec.rect.y1 - spec.rect.y0) * 0.9));
-                    float ftColor[3] = {0.0f, 0.0f, 0.0f};
-                    if (!spec.colorHex.empty()) parseColorHex(spec.colorHex, ftColor);
-
-                    const double padX = size * 0.25;
-                    const double maxWidth =
-                        std::max(size, spec.rect.x1 - spec.rect.x0 - 2 * padX * 2);
-                    std::vector<std::string> lines;
-                    std::string line;
-                    double lineWidth = 0.0;
-                    for (std::uint32_t cp : utf8Codepoints(spec.text)) {
-                        if (cp == '\n' || cp == '\r') {
-                            lines.push_back(line);
-                            line.clear();
-                            lineWidth = 0.0;
-                            continue;
-                        }
-                        const double adv = (cp >= 0x2E80) ? size : size * 0.55;
-                        if (lineWidth + adv > maxWidth && !line.empty()) {
-                            lines.push_back(line);
-                            line.clear();
-                            lineWidth = 0.0;
-                        }
-                        appendUtf8(&line, static_cast<int>(cp));
-                        lineWidth += adv;
-                    }
-                    if (!line.empty()) lines.push_back(line);
-
-                    pdf_obj* imgRef = nullptr;
-                    fz_try(ctx) {
-                        imgRef = makeTextAnnotImage(ctx, doc, spec.rect, lines, size, ftColor);
-                    }
-                    fz_catch(ctx) { imgRef = nullptr; }
-                    bool placed = false;
-                    if (imgRef != nullptr) {
-                        fz_try(ctx) {
-                            placed = setAnnotAppearanceWithImage(ctx, doc, annot, spec.rect, imgRef);
-                        }
-                        fz_catch(ctx) { placed = false; }
-                        pdf_drop_obj(ctx, imgRef);
-                    }
-                    if (placed) {
-                        // 外观是我们自己写的，别让 pdf_update_annot 再合成：
-                        // 它会把 /DA 字体整块嵌进 PDF（内置 CJK 约 19MB）。
-                        skipUpdate = true;
-                    } else {
-                        pdf_set_annot_default_appearance(ctx, annot, "Helv", 12.0f, 3, ftColor);
-                    }
-                    pdf_set_annot_contents(ctx, annot, spec.text.c_str());
-                } break;
+            if (pdf_annot_has_rect(ctx, annot)) {
+                pdf_set_annot_rect(ctx, annot, urDisp);
             }
 
-            if (spec.kind != AnnotKind::Ink && !spec.colorHex.empty()) {
-                float c[3];
-                if (parseColorHex(spec.colorHex, c)) pdf_set_annot_color(ctx, annot, 3, c);
+            if (isMarkupKind(spec.kind)) {
+                fz_quad q = fz_make_quad(urDisp.x0, urDisp.y0, urDisp.x1, urDisp.y0, urDisp.x0, urDisp.y1, urDisp.x1, urDisp.y1);
+                pdf_set_annot_quad_points(ctx, annot, 1, &q);
+                pdf_set_annot_color(ctx, annot, 3, color);
+            } else if (spec.kind == AnnotKind::Note) {
+                pdf_set_annot_contents(ctx, annot, spec.text.c_str());
+                pdf_set_annot_icon_name(ctx, annot, "Comment");
+                pdf_set_annot_color(ctx, annot, 3, color);
+            } else if (spec.kind == AnnotKind::Ink) {
+                std::vector<int> counts;
+                std::vector<fz_point> pts;
+                for (const auto& path : spec.inkPaths) {
+                    if (path.size() < 2) continue;
+                    counts.push_back(static_cast<int>(path.size()));
+                    for (const PointD& p : path) {
+                        pts.push_back(
+                            fz_make_point(static_cast<float>(p.x), static_cast<float>(p.y)));
+                    }
+                }
+                if (!counts.empty()) {
+                    pdf_set_annot_ink_list(ctx, annot, static_cast<int>(counts.size()),
+                                           counts.data(), pts.data());
+                }
+                pdf_set_annot_color(ctx, annot, 3, color);
+                pdf_set_annot_border_width(ctx, annot,
+                                           static_cast<float>(spec.borderWidth > 0.0
+                                                                  ? spec.borderWidth
+                                                                  : 1.5));
+            } else if (spec.kind == AnnotKind::FreeText) {
+                const float* bg = hasFill ? fill : nullptr;
+                if (!applyFreeTextAppearance(ctx, doc, annot, ur, spec.text, color, bg)) {
+                    pdf_set_annot_default_appearance(ctx, annot, "Helv", 12.0f, 3, color);
+                } else {
+                    skipUpdate = true;
+                }
+                pdf_set_annot_contents(ctx, annot, spec.text.c_str());
+                pdf_set_annot_color(ctx, annot, 3, color);
+            } else if (spec.kind == AnnotKind::Square || spec.kind == AnnotKind::Circle) {
+                pdf_set_annot_color(ctx, annot, 3, color);
+                if (pdf_annot_has_interior_color(ctx, annot) && hasFill) {
+                    pdf_set_annot_interior_color(ctx, annot, 3, fill);
+                }
+                pdf_set_annot_border_width(ctx, annot,
+                                           static_cast<float>(spec.borderWidth > 0.0
+                                                                  ? spec.borderWidth
+                                                                  : 1.5));
+                skipUpdate = applyShapeAppearance(ctx, doc, annot, spec.kind, ur, color, hasFill,
+                                                  fill, spec.borderWidth,
+                                                  fz_make_point(0, 0), fz_make_point(0, 0));
+            } else if (spec.kind == AnnotKind::Line) {
+                fz_point a = fz_make_point(static_cast<float>(lineA.x),
+                                           static_cast<float>(lineA.y));
+                fz_point b = fz_make_point(static_cast<float>(lineB.x),
+                                           static_cast<float>(lineB.y));
+                pdf_set_annot_color(ctx, annot, 3, color);
+                pdf_set_annot_border_width(ctx, annot,
+                                           static_cast<float>(spec.borderWidth > 0.0
+                                                                  ? spec.borderWidth
+                                                                  : 2.0));
+                pdf_set_annot_line(ctx, annot, a, b);
+                skipUpdate = applyShapeAppearance(
+                    ctx, doc, annot, spec.kind, ur, color, false, fill, spec.borderWidth,
+                    pointToUser(t, lineA.x, lineA.y), pointToUser(t, lineB.x, lineB.y));
+                setLineAnnotRect(ctx, annot, ur);
+            } else if (spec.kind == AnnotKind::Stamp) {
+                std::string standard = normalizeStampName(spec.stampName);
+                if (!standard.empty()) {
+                    pdf_set_annot_icon_name(ctx, annot, standard.c_str());
+                }
+                std::string displayText =
+                    standard.empty() ? (spec.stampName.empty() ? spec.text : spec.stampName)
+                                     : stampDisplayText(standard);
+                pdf_set_annot_contents(ctx, annot, displayText.c_str());
+                pdf_set_annot_color(ctx, annot, 3, color);
+
+                pdf_obj* imgRef = nullptr;
+                bool own = false;
+                if (!spec.stampImage.empty()) {
+                    fz_image* image = nullptr;
+                    fz_try(ctx) { image = loadImageU8(ctx, spec.stampImage); }
+                    fz_catch(ctx) { image = nullptr; }
+                    if (image != nullptr) {
+                        fz_try(ctx) { imgRef = pdf_add_image(ctx, doc, image); }
+                        fz_catch(ctx) { imgRef = nullptr; }
+                        fz_drop_image(ctx, image);
+                        own = imgRef != nullptr;
+                    }
+                    if (imgRef == nullptr) {
+                        fz_throw(ctx, FZ_ERROR_GENERIC, "%s",
+                                 pw::i18n::t("印章图片读不出来"));
+                    }
+                }
+                skipUpdate = applyStampAppearance(ctx, doc, annot, ur, displayText, color, imgRef);
+                if (own) pdf_drop_obj(ctx, imgRef);
+                if (!skipUpdate && !displayText.empty()) {
+                    skipUpdate = applyStampAppearance(ctx, doc, annot, ur, displayText, color,
+                                                      nullptr);
+                }
+            }
+
+            // 除便签/文本框/印章外，标记类批注的 /Contents 是批注注释文字，
+            // 新建时带了文字就一并写进去，列表里才看得到。
+            if (!spec.text.empty() && spec.kind != AnnotKind::Note &&
+                spec.kind != AnnotKind::FreeText && spec.kind != AnnotKind::Stamp) {
+                pdf_set_annot_contents(ctx, annot, spec.text.c_str());
             }
             if (spec.opacity >= 0.0 && spec.opacity <= 1.0) {
                 pdf_set_annot_opacity(ctx, annot, static_cast<float>(spec.opacity));
@@ -2355,11 +2851,352 @@ Status writeAnnots(fz_context* ctx, const fs::path& input, const fs::path& outpu
         }
     }
 
-    if (fontRef != nullptr) pdf_drop_obj(ctx, fontRef);
-    if (font != nullptr) fz_drop_font(ctx, font);
     pdf_drop_document(ctx, doc);
 
     if (failed) return Status::error(ErrorCode::IoError, msg[0] != '\0' ? msg : pw::i18n::t("添加批注失败"));
+    return Status::success();
+}
+
+// 列出批注。
+Result<std::vector<AnnotInfo>> listAnnots(fz_context* ctx, const fs::path& input, int page,
+                                          const std::string& password) {
+    std::vector<AnnotInfo> out;
+    pdf_document* doc = nullptr;
+    char msg[512] = {0};
+    bool failed = false;
+
+    fz_try(ctx) {
+        doc = openPdfDocU8(ctx, input);
+        if (doc == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, pw::i18n::t("无法打开源 PDF"));
+        std::string why;
+        if (!authenticatePdf(ctx, doc, password, &why)) {
+            fz_throw(ctx, FZ_ERROR_GENERIC, "%s", why.c_str());
+        }
+    }
+    fz_catch(ctx) {
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+        failed = true;
+    }
+    if (failed) {
+        if (doc != nullptr) pdf_drop_document(ctx, doc);
+        return Status::error(ErrorCode::IoError, msg);
+    }
+
+    const int pageCount = pdf_count_pages(ctx, doc);
+    if (page >= pageCount) {
+        pdf_drop_document(ctx, doc);
+        return Status::error(ErrorCode::InvalidArgument,
+                             pw::i18n::t("页码超出文档范围"));
+    }
+    const int first = page < 0 ? 0 : page;
+    const int last = page < 0 ? pageCount - 1 : page;
+
+    for (int i = first; i <= last && !failed; ++i) {
+        pdf_page* pg = nullptr;
+        fz_try(ctx) {
+            pg = pdf_load_page(ctx, doc, i);
+            pdf_obj* pageobj = pdf_lookup_page_obj(ctx, doc, i);
+            PageTransform t = pageTransform(ctx, pageobj);
+            for (pdf_annot* a = pdf_first_annot(ctx, pg); a != nullptr; a = pdf_next_annot(ctx, a)) {
+                const enum pdf_annot_type type = pdf_annot_type(ctx, a);
+                // 链接、表单、弹窗不是用户说的“批注”，列出来只会把列表搅乱
+                if (type == PDF_ANNOT_LINK || type == PDF_ANNOT_WIDGET || type == PDF_ANNOT_POPUP ||
+                    type == PDF_ANNOT_REDACT) {
+                    continue;
+                }
+                out.push_back(readAnnotInfo(ctx, a, i));
+            }
+        }
+        fz_catch(ctx) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+            failed = true;
+        }
+        if (pg != nullptr) pdf_drop_page(ctx, pg);
+    }
+
+    pdf_drop_document(ctx, doc);
+    if (failed) return Status::error(ErrorCode::IoError, msg);
+    return out;
+}
+
+// 修改批注。
+Status updateAnnots(fz_context* ctx, const fs::path& input, const fs::path& output,
+                    const std::vector<AnnotEdit>& edits, const std::string& password) {
+    if (edits.empty()) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("没有要修改的批注"));
+    }
+
+    char msg[512] = {0};
+    bool failed = false;
+    pdf_document* doc = nullptr;
+
+    fz_try(ctx) {
+        doc = openPdfDocU8(ctx, input);
+        if (doc == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, pw::i18n::t("无法打开源 PDF"));
+        std::string why;
+        if (!authenticatePdf(ctx, doc, password, &why)) {
+            fz_throw(ctx, FZ_ERROR_GENERIC, "%s", why.c_str());
+        }
+    }
+    fz_catch(ctx) {
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+        failed = true;
+    }
+    if (failed) {
+        if (doc != nullptr) pdf_drop_document(ctx, doc);
+        return Status::error(ErrorCode::IoError, msg);
+    }
+
+    int matched = 0;
+    for (const AnnotEdit& edit : edits) {
+        if (failed) break;
+        if (edit.id <= 0) continue;
+
+        pdf_page* page = nullptr;
+        fz_try(ctx) {
+            int pageIndex = -1;
+            pdf_annot* annot = findAnnotById(ctx, doc, edit.id, &pageIndex, &page);
+            // 找不到就跳过：调用方可能拿着旧列表连续改，不该整批失败
+            if (annot != nullptr && pageIndex >= 0) {
+                ++matched;
+                const PageTransform t =
+                    pageTransform(ctx, pdf_lookup_page_obj(ctx, doc, pageIndex));
+                AnnotInfo info = readAnnotInfo(ctx, annot, pageIndex);
+
+                // 合并新状态：没 set 的字段沿用原值
+                RectD rect = info.rect;
+                if (edit.rectSet) {
+                    rect = edit.rect;
+                    if (rect.x1 < rect.x0) std::swap(rect.x0, rect.x1);
+                    if (rect.y1 < rect.y0) std::swap(rect.y0, rect.y1);
+                }
+                const std::string text = edit.textSet ? edit.text : info.text;
+                const std::string colorHex = edit.colorSet ? edit.colorHex : info.colorHex;
+                const std::string fillHex = edit.fillColorSet ? edit.fillColorHex : info.fillColorHex;
+                const std::string stampName = edit.stampNameSet ? edit.stampName : info.stampName;
+                const double opacity = edit.opacitySet ? edit.opacity : info.opacity;
+                const double border =
+                    edit.borderWidthSet ? edit.borderWidth : info.borderWidth;
+                PointD la = info.lineStart;
+                PointD lb = info.lineEnd;
+                if (edit.lineSet) {
+                    la = edit.lineStart;
+                    lb = edit.lineEnd;
+                } else if (info.kind == AnnotKind::Line && edit.rectSet && !info.rect.empty()) {
+                    // 只改框时把端点按比例跟到新框里
+                    const double sx = rect.width() / std::max(0.5, info.rect.width());
+                    const double sy = rect.height() / std::max(0.5, info.rect.height());
+                    la.x = rect.x0 + (la.x - info.rect.x0) * sx;
+                    la.y = rect.y0 + (la.y - info.rect.y0) * sy;
+                    lb.x = rect.x0 + (lb.x - info.rect.x0) * sx;
+                    lb.y = rect.y0 + (lb.y - info.rect.y0) * sy;
+                }
+
+                float c[3] = {0.878f, 0.192f, 0.192f};
+                if (!colorHex.empty()) parseColorHex(colorHex, c);
+                float fill[3] = {1.0f, 1.0f, 1.0f};
+                const bool hasFill = !fillHex.empty() && parseColorHex(fillHex, fill);
+                // fill_set 但给了空串 = 明确要求去掉填充，铺白顶掉
+                const bool clearFill = edit.fillColorSet && fillHex.empty();
+
+                // ---- 写回 PDF 字典 ----
+                if (pdf_annot_has_rect(ctx, annot)) {
+                    pdf_set_annot_rect(ctx, annot, fzRectFromDisp(rect));
+                }
+                if (isMarkupKind(info.kind)) {
+                    fz_quad q = [&] { const fz_rect dr = fzRectFromDisp(rect); return fz_make_quad(dr.x0, dr.y0, dr.x1, dr.y0, dr.x0, dr.y1, dr.x1, dr.y1); }();
+                    pdf_set_annot_quad_points(ctx, annot, 1, &q);
+                }
+                if (info.kind == AnnotKind::Ink && edit.rectSet && !info.rect.empty() &&
+                    !info.inkPaths.empty()) {
+                    const double sx = rect.width() / std::max(0.5, info.rect.width());
+                    const double sy = rect.height() / std::max(0.5, info.rect.height());
+                    std::vector<int> counts;
+                    std::vector<fz_point> pts;
+                    for (const auto& path : info.inkPaths) {
+                        if (path.size() < 2) continue;
+                        counts.push_back(static_cast<int>(path.size()));
+                        for (const PointD& p : path) {
+                            const double nx = rect.x0 + (p.x - info.rect.x0) * sx;
+                            const double ny = rect.y0 + (p.y - info.rect.y0) * sy;
+                            pts.push_back(fz_make_point(static_cast<float>(nx), static_cast<float>(ny)));
+                        }
+                    }
+                    if (!counts.empty()) {
+                        pdf_set_annot_ink_list(ctx, annot, static_cast<int>(counts.size()),
+                                               counts.data(), pts.data());
+                    }
+                }
+                if (info.kind == AnnotKind::Line) {
+                    pdf_set_annot_line(ctx, annot, fz_make_point(static_cast<float>(la.x), static_cast<float>(la.y)),
+                                       fz_make_point(static_cast<float>(lb.x), static_cast<float>(lb.y)));
+                }
+
+                pdf_set_annot_color(ctx, annot, 3, c);
+                if (pdf_annot_has_interior_color(ctx, annot) && (hasFill || clearFill)) {
+                    pdf_set_annot_interior_color(ctx, annot, 3, fill);
+                }
+                if (pdf_annot_has_border(ctx, annot)) {
+                    pdf_set_annot_border_width(
+                        ctx, annot,
+                        static_cast<float>(border > 0.0
+                                               ? border
+                                               : (info.kind == AnnotKind::Line ? 2.0 : 1.5)));
+                }
+                // /Contents 是 PDF 里通用的“批注文字”，任何类型都能改：
+                // 标记类（高亮/下划线/删除线/波浪线）用它存批注注释，方形/圆形/线条同此。
+                if (edit.textSet && info.kind != AnnotKind::Stamp) {
+                    pdf_set_annot_contents(ctx, annot, text.c_str());
+                }
+                if (info.kind == AnnotKind::Stamp) {
+                    const std::string standard = normalizeStampName(stampName);
+                    if (!standard.empty()) {
+                        pdf_set_annot_icon_name(ctx, annot, standard.c_str());
+                    }
+                    if (edit.textSet) {
+                        pdf_set_annot_contents(ctx, annot, text.c_str());
+                    } else if (standard.empty() && !stampName.empty() && info.text.empty()) {
+                        // 自定义章面文字也要落到 /Contents，列表里才看得到
+                        pdf_set_annot_contents(ctx, annot, stampName.c_str());
+                    }
+                }
+                if (opacity >= 0.0 && opacity <= 1.0) {
+                    pdf_set_annot_opacity(ctx, annot, static_cast<float>(opacity));
+                }
+
+                // ---- 重画外观 ----
+                bool custom = false;
+                if (info.kind == AnnotKind::FreeText) {
+                    const float* bg = hasFill ? fill : nullptr;
+                    custom = applyFreeTextAppearance(ctx, doc, annot, rectToUser(t, rect), text, c,
+                                                     bg);
+                } else if (info.kind == AnnotKind::Square || info.kind == AnnotKind::Circle) {
+                    custom = applyShapeAppearance(ctx, doc, annot, info.kind, rectToUser(t, rect), c,
+                                                  hasFill || clearFill, fill, border,
+                                                  fz_make_point(0, 0), fz_make_point(0, 0));
+                } else if (info.kind == AnnotKind::Line) {
+                    // Line 没有可写的 /Rect，落位框只能按端点现算，/Rect 与 /AP 的 BBox 保持一致
+                    const double lw = border > 0.0 ? border : 2.0;
+                    RectD box;
+                    box.x0 = std::min(la.x, lb.x) - lw;
+                    box.y0 = std::min(la.y, lb.y) - lw;
+                    box.x1 = std::max(la.x, lb.x) + lw;
+                    box.y1 = std::max(la.y, lb.y) + lw;
+                    const fz_rect ur = rectToUser(t, box);
+                    custom = applyShapeAppearance(ctx, doc, annot, info.kind, ur, c, false, fill,
+                                                  border, pointToUser(t, la.x, la.y),
+                                                  pointToUser(t, lb.x, lb.y));
+                    setLineAnnotRect(ctx, annot, ur);
+                } else if (info.kind == AnnotKind::Stamp) {
+                    // 图片印章：没指定新章名就保留原图（矩形变化由 /Rect ↔ /BBox 映射完成），
+                    // 免去重新读盘，也不会把用户的原图换成文字章。
+                    const bool imageStamp = stampImageFromAppearance(ctx, annot) != nullptr;
+                    if (!imageStamp || !stampName.empty()) {
+                        const std::string standard = normalizeStampName(stampName);
+                        std::string display =
+                            standard.empty() ? (stampName.empty() ? text : stampName)
+                                             : stampDisplayText(standard);
+                        custom = applyStampAppearance(ctx, doc, annot, rectToUser(t, rect), display,
+                                                      c, nullptr);
+                    } else {
+                        custom = true;
+                    }
+                }
+                if (!custom) pdf_update_annot(ctx, annot);
+            }
+        }
+        fz_catch(ctx) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+            failed = true;
+        }
+        if (page != nullptr) pdf_drop_page(ctx, page);
+    }
+
+    if (!failed) {
+        fz_try(ctx) {
+            pdf_write_options opts = writeOptions();
+            savePdfDocU8(ctx, doc, output, &opts);
+        }
+        fz_catch(ctx) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+            failed = true;
+        }
+    }
+    pdf_drop_document(ctx, doc);
+
+    if (failed) {
+        return Status::error(ErrorCode::IoError, msg[0] != '\0' ? msg : pw::i18n::t("修改批注失败"));
+    }
+    if (matched == 0) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("没有找到要修改的批注"));
+    }
+    return Status::success();
+}
+
+// 删除批注。
+Status deleteAnnots(fz_context* ctx, const fs::path& input, const fs::path& output,
+                    const std::vector<int>& ids, const std::string& password) {
+    if (ids.empty()) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("没有要删除的批注"));
+    }
+
+    char msg[512] = {0};
+    bool failed = false;
+    pdf_document* doc = nullptr;
+
+    fz_try(ctx) {
+        doc = openPdfDocU8(ctx, input);
+        if (doc == nullptr) fz_throw(ctx, FZ_ERROR_GENERIC, pw::i18n::t("无法打开源 PDF"));
+        std::string why;
+        if (!authenticatePdf(ctx, doc, password, &why)) {
+            fz_throw(ctx, FZ_ERROR_GENERIC, "%s", why.c_str());
+        }
+    }
+    fz_catch(ctx) {
+        std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+        failed = true;
+    }
+    if (failed) {
+        if (doc != nullptr) pdf_drop_document(ctx, doc);
+        return Status::error(ErrorCode::IoError, msg);
+    }
+
+    int removed = 0;
+    for (int id : ids) {
+        if (failed) break;
+        if (id <= 0) continue;
+        pdf_page* page = nullptr;
+        fz_try(ctx) {
+            int pageIndex = -1;
+            pdf_annot* annot = findAnnotById(ctx, doc, id, &pageIndex, &page);
+            if (annot != nullptr) {
+                pdf_delete_annot(ctx, page, annot);
+                ++removed;
+            }
+        }
+        fz_catch(ctx) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+            failed = true;
+        }
+        if (page != nullptr) pdf_drop_page(ctx, page);
+    }
+
+    if (!failed) {
+        fz_try(ctx) {
+            pdf_write_options opts = writeOptions();
+            savePdfDocU8(ctx, doc, output, &opts);
+        }
+        fz_catch(ctx) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx));
+            failed = true;
+        }
+    }
+    pdf_drop_document(ctx, doc);
+
+    if (failed) return Status::error(ErrorCode::IoError, msg[0] != '\0' ? msg : pw::i18n::t("删除批注失败"));
+    if (removed == 0) {
+        return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("没有找到要删除的批注"));
+    }
     return Status::success();
 }
 
@@ -4516,6 +5353,37 @@ public:
         }
         return withContext([&](fz_context* ctx) -> Status {
             return writeLink(ctx, input, output, link, password);
+        });
+    }
+
+    Result<std::vector<AnnotInfo>> listAnnotations(const fs::path& input, int page,
+                                                   const std::string& password) override {
+        if (input.empty()) {
+            return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("输入路径为空"));
+        }
+        return withContext([&](fz_context* ctx) -> Result<std::vector<AnnotInfo>> {
+            return listAnnots(ctx, input, page, password);
+        });
+    }
+
+    Status updateAnnotations(const fs::path& input, const fs::path& output,
+                             const std::vector<AnnotEdit>& edits,
+                             const std::string& password) override {
+        if (input.empty() || output.empty()) {
+            return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("输入或输出路径为空"));
+        }
+        return withContext([&](fz_context* ctx) -> Status {
+            return updateAnnots(ctx, input, output, edits, password);
+        });
+    }
+
+    Status deleteAnnotations(const fs::path& input, const fs::path& output,
+                             const std::vector<int>& ids, const std::string& password) override {
+        if (input.empty() || output.empty()) {
+            return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("输入或输出路径为空"));
+        }
+        return withContext([&](fz_context* ctx) -> Status {
+            return deleteAnnots(ctx, input, output, ids, password);
         });
     }
 

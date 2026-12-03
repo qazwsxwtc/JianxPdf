@@ -37,6 +37,19 @@ pdfword/
 > AGPL-3.0, or buy a commercial license from Artifex first.
 > See "[License and the MuPDF constraint](#license-and-the-mupdf-constraint-read-before-releasing)" at the end.
 
+## Code signing policy
+
+The released `JianxPdf.exe`, `JianxPdf-cli.exe`, `JianxPdf.dll` and the installer are Authenticode-signed.
+**Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+
+- Signing only happens in CI: `.github/workflows/release-sign.yml` builds from source on GitHub-hosted
+  runners, SignPath verifies the build origin before signing, and the private key never leaves SignPath's HSM.
+- Every release's signing request is approved manually by the maintainer (`@qazwsxwtc`).
+- The portable `.7z` cannot be signed itself (not an executable format), but the exe inside it is signed.
+
+Scope, team roles, privacy and local verification are in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md);
+setup and release flow in [docs/SIGNPATH_SIGNING.md](docs/SIGNPATH_SIGNING.md).
+
 ## UI language (Chinese / English)
 
 The app ships with both a Chinese and an English UI. **It follows the system language by

@@ -1,6 +1,9 @@
 ﻿param(
     [string]$Root = 'D:\media\pdfword',
     [string]$Version = $null,
+    # 待打包的运行目录，默认 <Root>\publish。
+    # CI 上签完名后传的是 artifacts/app-signed，这样安装包里装的就是已签名的 exe。
+    [string]$PublishDir = $null,
     [switch]$SkipPortable
 )
 
@@ -12,10 +15,10 @@
 #       便携包优先用 7z.exe（7-Zip），找不到时回退成 zip。
 
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $Root 'publish'
+$src = if ($PublishDir) { $PublishDir } else { Join-Path $Root 'publish' }
 $exe = Join-Path $src 'JianxPdf.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
-    throw "找不到 $exe —— 先构建 jianxpdf_ui，再 windeployqt 部署到 publish\"
+    throw "找不到 $exe —— 先构建 jianxpdf_ui，再 windeployqt 部署到 publish\（或给 -PublishDir 指定目录）"
 }
 
 # 版本号默认取 CMakeLists 的 project(VERSION)，保证安装包与「关于」窗口一致

@@ -12,6 +12,11 @@ if(JIANXPDF_WITH_MUPDF)
     add_executable(jianxpdf_stamp_image_test stamp_image_test.cpp)
     target_link_libraries(jianxpdf_stamp_image_test PRIVATE jianxpdf_core)
     add_test(NAME jianxpdf_stamp_image COMMAND jianxpdf_stamp_image_test)
+
+    # 批注：11 种类型的新建 / 列举 / 修改 / 删除，全部渲染回来查像素
+    add_executable(jianxpdf_annot_test annot_test.cpp)
+    target_link_libraries(jianxpdf_annot_test PRIVATE jianxpdf_core)
+    add_test(NAME jianxpdf_annot COMMAND jianxpdf_annot_test)
 endif()
 
 # 数字签名要现场造证书、真签一份文件，需要 MuPDF + OpenSSL 同时在场

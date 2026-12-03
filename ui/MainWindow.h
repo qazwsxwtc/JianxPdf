@@ -90,6 +90,7 @@ private slots:
     // 编辑与批注：5 个子功能，各开一个窗口
     void openTextImage();
     void openAnnot();
+    void openAnnotManager();
     void openSignImage();
     void openLink();
     void openFindReplace();
@@ -187,6 +188,16 @@ private:
     void reloadAfterInline(const QString& output, int page, int scrollValue = -1);
     // 在预览里直接加一条书签（标题默认"第 N 页"）
     void addBookmarkHere(int page);
+    // ---- 批注草稿：加批注先写临时文件，Ctrl+S 才落盘 ----
+    bool hasUnsavedAnnotations() const { return !annotDraftPath_.isEmpty(); }
+    // 把草稿写到 target（关掉预览再原子替换，避免 Windows 上文件被占用）
+    bool writeAnnotDraftTo(const QString& target, QString* error);
+    bool saveDocument();
+    void saveDocumentAs();
+    // 关闭 / 切文档前问一句：保存、丢弃、还是取消
+    bool maybeSaveAnnotations();
+    void discardAnnotDraft();
+    void onAnnotAdded(const QString& saveTarget, const QString& output, int page);
     // 打印窗口的统一入口：onlyPage > 0 时只打这一页（预览右键菜单），0 = 按窗口里的选择
     void openPrintDialog(int onlyPage);
 
@@ -237,4 +248,10 @@ private:
     // 冒烟用：非空时 applyInlineEdit 不弹输入框，直接用这里的文本
     QString inlineTextForTest_;
     bool inlineTextForTestSet_ = false;
+
+    // ---- 批注草稿 ----
+    // 有未保存批注时，viewer 显示的是 annotDraftPath_（临时 PDF）；
+    // 真正要覆盖保存的目标是 annotBasePath_。
+    QString annotBasePath_;
+    QString annotDraftPath_;
 };

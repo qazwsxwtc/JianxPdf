@@ -83,6 +83,50 @@ inline void finishPickMode(QDialog* dlg, PdfViewWidget* viewer, bool* picking) {
     dlg->activateWindow();
 }
 
+// 手绘版：和框选一样要把模态窗口藏起来，只是预览切到墨水模式
+inline bool enterInkPickMode(QDialog* dlg, PdfViewWidget* viewer, bool* picking,
+                             const QString& source) {
+    if (viewer == nullptr || viewer->currentPath().isEmpty()) {
+        QMessageBox::information(dlg, TR("没有预览"),
+                                 TR("先在主窗口预览这个 PDF，再回来手绘。"));
+        return false;
+    }
+    const QString shown = QFileInfo(viewer->currentPath()).canonicalFilePath();
+    const QString wanted = QFileInfo(source).canonicalFilePath();
+    if (!shown.isEmpty() && !wanted.isEmpty() && shown != wanted) {
+        QMessageBox::information(
+            dlg, TR("预览的不是这个文件"),
+            TR("正在编辑：%1\n预览里打开的是：%2\n\n先在主窗口打开要编辑的文件，再来手绘。")
+                .arg(source, viewer->currentPath()));
+        return false;
+    }
+    *picking = true;
+    viewer->setInkMode(true);
+
+    QWidget* main = dlg->parentWidget() != nullptr ? dlg->parentWidget()->window() : nullptr;
+    dlg->hide();
+    if (main != nullptr) {
+        main->raise();
+        main->activateWindow();
+        if (auto* mw = qobject_cast<QMainWindow*>(main)) {
+            mw->statusBar()->showMessage(
+                TR("手绘中：在预览上按住左键画，松手后自动回到窗口（30 秒不动会自动返回）"),
+                3000);
+        }
+    }
+    QToolTip::showText(QCursor::pos(), TR("按住左键在预览上画一笔"), main);
+
+    QTimer::singleShot(30000, dlg, [dlg, viewer, picking]() {
+        if (!*picking) return;
+        *picking = false;
+        viewer->setInkMode(false);
+        dlg->show();
+        dlg->raise();
+        dlg->activateWindow();
+    });
+    return true;
+}
+
 // 转换类窗口可入列的文档扩展名（小写、不带点）。批量转换与「转换」窗口共用一份，
 // 免得两处过滤器各写一套、拖入时一边收一边不收。
 inline QStringList convertibleExtensions() {
