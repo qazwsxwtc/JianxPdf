@@ -129,11 +129,17 @@ void PdfViewWidget::createNavBar() {
         "#pageNav QToolButton:hover { background: #e4e4e4; }"
         "#pageNav QToolButton:disabled { color: #a0a0a0; }"));
     navBar_->setFixedHeight(kNavBarHeight);
+    // 宽度只要装得下这一排按钮就行：状态栏把剩下的空间留给左侧状态文字，
+    // 别让导航条自己撑满整行（撑满了中间就是一大片空白）
+    navBar_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     navBar_->hide();
 
     auto* navLayout = new QHBoxLayout(navBar_);
-    navLayout->setContentsMargins(2, 0, 8, 0);
+    navLayout->setContentsMargins(2, 0, 6, 0);
     navLayout->setSpacing(6);
+    // 空白全部留在最左边：控件和「收起」紧挨着排成一组，整组贴窗口右侧。
+    // 原来是"控件靠左 + stretch + 收起钉最右"，窗口一宽，150% 和 收起 之间就空出一条灰带。
+    navLayout->addStretch(1);
 
     auto addButton = [this, navLayout](const QString& text, const QString& tip) {
         auto* button = new QToolButton(navBar_);
@@ -144,11 +150,12 @@ void PdfViewWidget::createNavBar() {
         navLayout->addWidget(button);
         return button;
     };
-    auto addSeparator = [navLayout]() {
+    auto addSeparator = [this, navLayout]() {
         auto* line = new QFrame(navLayout->parentWidget());
         line->setFrameShape(QFrame::VLine);
         line->setFrameShadow(QFrame::Sunken);
         navLayout->addWidget(line);
+        navSeparators_.push_back(line);
     };
 
     prevBtn_ = addButton(TR("上一页"), TR("上一页（PageUp）"));
@@ -188,8 +195,8 @@ void PdfViewWidget::createNavBar() {
     zoomText_->setStyleSheet("color:#555;");
     navLayout->addWidget(zoomText_);
 
-    // 控件靠左，折叠按钮钉在最右
-    navLayout->addStretch(1);
+    // 折叠按钮跟在这一组末尾，中间不再插空白：一眼能看出它就是这排控件的收尾
+    addSeparator();
     foldBtn_ = new QToolButton(navBar_);
     foldBtn_->setObjectName(QStringLiteral("navFoldButton"));
     foldBtn_->setText(TR("收起 ▸"));
@@ -208,6 +215,10 @@ void PdfViewWidget::setNavCollapsed(bool collapsed) {
                                  zoomText_};
     for (QWidget* control : controls) {
         if (control != nullptr) control->setVisible(!collapsed);
+    }
+    // 竖线跟着藏：收起后只剩「展开」这一个按钮，别留几根孤零零的线
+    for (QWidget* line : navSeparators_) {
+        if (line != nullptr) line->setVisible(!collapsed);
     }
     if (foldBtn_ != nullptr) {
         foldBtn_->setText(collapsed ? TR("◂ 展开") : TR("收起 ▸"));

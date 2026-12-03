@@ -124,6 +124,8 @@ private:
     std::vector<double> pageWpt_;
     std::vector<double> pageHpt_;
     QWidget* navBar_ = nullptr;
+    // 组与组之间的竖线：收起时跟着一起藏，别留半截线在那儿
+    std::vector<QWidget*> navSeparators_;
     QToolButton* prevBtn_ = nullptr;
     QToolButton* nextBtn_ = nullptr;
     QToolButton* zoomInBtn_ = nullptr;
