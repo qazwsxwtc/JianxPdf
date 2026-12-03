@@ -30,9 +30,9 @@ QUrl probeTarget() {
 }
 // 列表里既有 prerelease 也有正式版，按版本号自己挑；不依赖 /releases/latest（它只认正式版）
 constexpr const char* kListApi =
-    "https://api.github.com/repos/qazwsxwtc/pdftoolkit/releases?per_page=30";
+    "https://api.github.com/repos/qazwsxwtc/JianxPdf/releases?per_page=30";
 // 兜底：等仓库发了正式版，这个接口才可用
-constexpr const char* kLatestApi = "https://api.github.com/repos/qazwsxwtc/pdftoolkit/releases/latest";
+constexpr const char* kLatestApi = "https://api.github.com/repos/qazwsxwtc/JianxPdf/releases/latest";
 
 struct VersionKey {
     QVector<int> nums;

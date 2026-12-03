@@ -266,7 +266,7 @@ MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr
         QMessageBox::warning(
             this, TR("检查更新"),
             TR("检查更新失败：%1；可以稍后再试，或直接访问 %2")
-                .arg(reason, QStringLiteral("https://github.com/qazwsxwtc/pdftoolkit/releases")));
+                .arg(reason, QStringLiteral("https://github.com/qazwsxwtc/JianxPdf/releases")));
     });
 
     connect(updater_, &UpdateChecker::unreachable, this, [this](const QString& reason) {
