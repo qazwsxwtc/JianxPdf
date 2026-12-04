@@ -827,17 +827,22 @@ LinkDialog::LinkDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& 
     page_->setObjectName(QStringLiteral("linkPage"));
     page_->setRange(1, 9999);
     pageRow->addWidget(page_);
-    auto* pick = new QPushButton(TR("在预览里框选位置"), this);
-    pageRow->addWidget(pick);
     pageRow->addStretch(1);
     form->addRow(TR("位置"), pageRow);
 
     auto* rectRow = new QHBoxLayout();
     buildRectRow(rectRow, this, &x0_, &y0_, &x1_, &y1_, "link");
+    // 矩形右边直接给一个框选按钮：不用先跑到「位置」那行再点
+    auto* pick = new QPushButton(TR("框选"), this);
+    pick->setObjectName(QStringLiteral("linkPick"));
+    pick->setToolTip(TR("在预览里拖一个框，把区域填进左边四个坐标"));
+    rectRow->addWidget(pick);
     form->addRow(TR("矩形(pt)"), rectRow);
     root->addLayout(form);
 
-    hint_ = new QLabel(TR("「第3页」「P3」「3」都会当成页内跳转；其它一律按外链网址。"), this);
+    hint_ = new QLabel(TR("「第3页」「P3」「3」都会当成页内跳转；其它一律按外链网址。\n"
+                          "坐标是页面左上原点、y 向下的 pt；点「框选」可以直接在预览里拉一个区域。"),
+                       this);
     hint_->setStyleSheet(QStringLiteral("color:#666;"));
     root->addWidget(hint_);
     root->addStretch(1);
@@ -1238,12 +1243,15 @@ FormDialog::FormDialog(std::shared_ptr<pw::IPdfBackend> backend, const QString& 
     fieldPage_ = new QSpinBox(createPage);
     fieldPage_->setRange(1, 9999);
     pageRow->addWidget(fieldPage_);
-    auto* pick = new QPushButton(TR("在预览里框选位置"), createPage);
-    pageRow->addWidget(pick);
     pageRow->addStretch(1);
     createForm->addRow(TR("位置"), pageRow);
     auto* rectRow = new QHBoxLayout();
     buildRectRow(rectRow, createPage, &fieldX0_, &fieldY0_, &fieldX1_, &fieldY1_, "form");
+    // 矩形右边直接给一个框选按钮：不用先跑到「位置」那行再点
+    auto* pick = new QPushButton(TR("框选"), createPage);
+    pick->setObjectName(QStringLiteral("formPick"));
+    pick->setToolTip(TR("在预览里拖一个框，把区域填进左边四个坐标"));
+    rectRow->addWidget(pick);
     createForm->addRow(TR("矩形(pt)"), rectRow);
     createLayout->addLayout(createForm);
 

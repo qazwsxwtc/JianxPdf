@@ -115,6 +115,13 @@ pdf device 不去重，同一页每格都嵌一份像素，输出直接到 5.48 
 `q /GS0 gs <a> <b> <c> <d> <e> <f> cm /PwTxt Do Q`，旋转由 `cm` 承担。实测覆盖降到
 `center-diagonal` 0.6% / `tile-diagonal` 2.9%，与水平摆放同量级。
 
+**这个 `cm` 的 y 轴要取 (s, -c)，不是 (-s, c)**：PDF 图片的单位正方形里行 0 在顶，
+自带一次上下翻转；`(c,s)/(-s,c)` 这组正交基会把它再翻一次，整条水印就成了镜像
+（行列式 a·d−b·c 为负）。改成 `(c,s)/(s,-c)` 后行列式为正、字才是正的，
+基线锚点 `baseU/baseV`（baseV 是从位图底边量）也随之换成
+`ox = bu·w·c + bv·h·s`、`oy = bu·w·s − bv·h·c`。θ=0 时退化成 `1 0 0 1` 的平移，
+和批注贴图（`setAnnotAppearanceWithImage`）完全一致——两条路可以互相对照。
+
 字号与步长：单条 `max(18, 短边*8%)`，平铺 `max(16, 短边*5.5%)`；
 水平铺满 stepX = `1.5*tw + 0.5*size`、stepY = `3.0*size`；45° 铺满 stepU 同 stepX、
 stepV = `(tw+size)*0.7071*1.45`，文字中点落在页内 ±2pt 才画，每页硬上限 400 条。
@@ -209,6 +216,9 @@ PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换�
   `pdf_set_annot_rect` 会直接抛 "Highlight annotations have no Rect property"，必须按类型分支。
   文本框（FreeText）的外观不走字体，而是把文字渲染成一张白底位图当 `/AP`——
   挂 CJK 字体会让 MuPDF 把 19MB 的 OpenType 字体程序写进 PDF（实测 224KB → 19MB）。
+  位图是在 `fz_new_draw_device` 里画的，该 pixmap 行 0 在最上面，而 `fz_show_string` 按
+  「y 向上」摆字形——文本矩阵的 y 必须取负（`fz_make_matrix(em,0,0,-em,x,y)`），
+  否则文本框里的字整行上下镜像（水印那条路早就是这样写的）。印章位图同理。
 - **替换是覆盖式的**：MuPDF 的 `pdf_redact_page` / `pdf_apply_redaction` 在这类文档上删不掉文字
   （Redact 注释确实被识别并被删除，但原文仍能被 search 到，判断文字藏在嵌套 Form 里没被实例化）。
   于是 `replaceText` / `replaceImage` 统一改成"白底矩形覆盖 + 可选重写"：

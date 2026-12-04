@@ -47,6 +47,9 @@ WatermarkDialog::WatermarkDialog(std::shared_ptr<pw::IPdfBackend> backend, const
 
     position_ = new QComboBox(textPage);
     position_->setObjectName(QStringLiteral("watermarkPosition"));
+    // 两种「铺满整页」放最前面：它们是最常挑的两档，别埋在下拉最后
+    position_->addItem(TR("水平平铺（铺满整页）"), QStringLiteral("tile-horizontal"));
+    position_->addItem(TR("斜向 45° 铺满（经典机密）"), QStringLiteral("tile-diagonal"));
     position_->addItem(TR("左上角"), QStringLiteral("top-left"));
     position_->addItem(TR("顶部居中"), QStringLiteral("top-center"));
     position_->addItem(TR("右上角"), QStringLiteral("top-right"));
@@ -57,9 +60,8 @@ WatermarkDialog::WatermarkDialog(std::shared_ptr<pw::IPdfBackend> backend, const
     position_->addItem(TR("底部居中（页脚）"), QStringLiteral("bottom-center"));
     position_->addItem(TR("右下角"), QStringLiteral("bottom-right"));
     position_->addItem(TR("居中斜放 45°"), QStringLiteral("center-diagonal"));
-    position_->addItem(TR("水平平铺（铺满整页）"), QStringLiteral("tile-horizontal"));
-    position_->addItem(TR("斜向 45° 铺满（经典机密）"), QStringLiteral("tile-diagonal"));
-    position_->setCurrentIndex(0);
+    // 默认还是单条左上角，别让铺满变成默认值
+    position_->setCurrentIndex(position_->findData(QStringLiteral("top-left")));
     textForm->addRow(TR("位置"), position_);
 
     auto* textHint = new QLabel(

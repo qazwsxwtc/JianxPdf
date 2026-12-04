@@ -1388,12 +1388,15 @@ Status writeWatermarked(fz_context* ctx, const fs::path& input, const fs::path& 
                         const float rad = spot.angle * 3.14159265f / 180.0f;
                         const float c = std::cos(rad);
                         const float s = std::sin(rad);
-                        // 显示空间 y 向下：图片 x 轴沿文字方向，图片 y 轴沿文字“向下”方向
-                        fz_matrix cmDisp = fz_make_matrix(spec->w * c, spec->w * s, -spec->h * s,
-                                                          spec->h * c, 0, 0);
+                        // 显示空间 y 向下：图片 x 轴沿文字方向 (c, s)；y 轴取垂直的 (s, -c)。
+                        // PDF 的图片单位正方形自带一次「行 0 在顶」的翻绕，(c, s)/(-s, c)
+                        // 这组基把那次翻绕又翻了一遍，整行字就成镜像了——所以 y 轴要用
+                        // (s, -c)，折回用户空间后行列式为正，字才是正的。
+                        fz_matrix cmDisp = fz_make_matrix(spec->w * c, spec->w * s, spec->h * s,
+                                                          -spec->h * c, 0, 0);
                         // 让位图里的文字基线起点正好落在这个 spot 上
-                        const float ox = spec->baseU * spec->w * c - spec->baseV * spec->h * s;
-                        const float oy = spec->baseU * spec->w * s + spec->baseV * spec->h * c;
+                        const float ox = spec->baseU * spec->w * c + spec->baseV * spec->h * s;
+                        const float oy = spec->baseU * spec->w * s - spec->baseV * spec->h * c;
                         cmDisp.e = spot.x - ox;
                         cmDisp.f = spot.y - oy;
                         // 折回页面用户空间（y 向上）后再写 cm，/Rotate 页面同样成立
@@ -2117,7 +2120,9 @@ pdf_obj* makeTextAnnotImage(fz_context* ctx, pdf_document* doc, const fz_rect& u
             const double baseline = padY + size * 0.85 + static_cast<double>(i) * lineHeight;
             if (baseline > hPt - padY * 0.5) break;
             const float em = static_cast<float>(scale * size);
-            fz_matrix trm = fz_make_matrix(em, 0, 0, em, static_cast<float>(padX * scale),
+            // 文本矩阵的 y 取负：show_string 按「y 向上」摆字形，而这张 pixmap 是 y 向下
+            // （第 0 行在最上面），正 y 写进去字会上下镜像，读起来就是倒的。
+            fz_matrix trm = fz_make_matrix(em, 0, 0, -em, static_cast<float>(padX * scale),
                                            static_cast<float>(baseline * scale));
             fz_show_string(ctx, text, font, trm, lines[i].c_str(), 0, 0, FZ_BIDI_LTR,
                            FZ_LANG_UNSET);
@@ -2238,11 +2243,12 @@ pdf_obj* makeStampAnnotImage(fz_context* ctx, pdf_document* doc, const fz_rect& 
             if (sizePx < 1.0) sizePx = 1.0;
             const double textW = unitW * sizePx;
             const double x = (pw - textW) / 2.0;
-            const double baseline = (ph + sizePx * 0.72) / 2.0;
+            // 字形往下挂（矩阵 y 取负），基线要上移半个字高才对得上框中心
+            const double baseline = (ph - sizePx * 0.72) / 2.0;
 
             txt = fz_new_text(ctx);
             fz_matrix trm = fz_make_matrix(static_cast<float>(sizePx), 0, 0,
-                                           static_cast<float>(sizePx),
+                                           static_cast<float>(-sizePx),
                                            static_cast<float>(x),
                                            static_cast<float>(baseline));
             fz_show_string(ctx, txt, font, trm, text.c_str(), 0, 0, FZ_BIDI_LTR, FZ_LANG_UNSET);

@@ -685,7 +685,11 @@ int main(int argc, char** argv) {
         check(wmDlg->findChild<QLineEdit*>(QStringLiteral("watermarkText")) != nullptr, TR("水印窗口有文字输入框"));
         auto* wmPos = wmDlg->findChild<QComboBox*>(QStringLiteral("watermarkPosition"));
         check(wmPos != nullptr && wmPos->count() == 12, TR("文字水印有 12 种位置可选"));
-        check(wmPos != nullptr && wmPos->itemData(0).toString() == QStringLiteral("top-left"),
+        check(wmPos != nullptr && wmPos->itemData(0).toString() == QStringLiteral("tile-horizontal"),
+              TR("位置下拉第一项是「水平平铺（铺满整页）」"));
+        check(wmPos != nullptr && wmPos->itemData(1).toString() == QStringLiteral("tile-diagonal"),
+              TR("位置下拉第二项是「斜向 45° 铺满」"));
+        check(wmPos != nullptr && wmPos->currentData().toString() == QStringLiteral("top-left"),
               TR("位置默认左上角"));
         auto* wmTabs = wmDlg->findChild<QTabWidget*>(QStringLiteral("watermarkTabs"));
         check(wmTabs != nullptr && wmTabs->count() == 2, TR("水印窗口有文字/图片两个页签"));
@@ -943,6 +947,11 @@ int main(int argc, char** argv) {
               TR("表单制作页有字段清单"));
         check(formDlg->findChild<QTableWidget*>(QStringLiteral("formExtractTable")) != nullptr,
               TR("表单提取页有数据表格"));
+        // 「框选」按钮要贴着「矩形(pt)」那行，跟批注窗口同一个位置
+        check(linkDlg->findChild<QPushButton*>(QStringLiteral("linkPick")) != nullptr,
+              TR("超链接窗口「矩形」右边有框选按钮"));
+        check(formDlg->findChild<QPushButton*>(QStringLiteral("formPick")) != nullptr,
+              TR("表单制作页「矩形」右边有框选按钮"));
         // 预览框选模式可以开也可以关
         check(window.findChild<PdfViewWidget*>() != nullptr, TR("主窗口里有预览控件"));
         {
@@ -1530,7 +1539,16 @@ int main(int argc, char** argv) {
         if (linkDlg) shoot(linkDlg.get(), "link-dialog");
         if (findDlg) shoot(findDlg.get(), "find-replace-dialog");
         if (imgReplaceDlg) shoot(imgReplaceDlg.get(), "replace-image-dialog");
-        if (formDlg) shoot(formDlg.get(), "form-dialog");
+        if (formDlg) {
+            shoot(formDlg.get(), "form-dialog");
+            // 「制作表单」页单独留一张，方便核对字段行与框选按钮的排布
+            if (auto* tabs = formDlg->findChild<QTabWidget*>(QStringLiteral("formTabs"))) {
+                tabs->setCurrentIndex(1);
+                QApplication::processEvents();
+                shoot(formDlg.get(), "form-create-dialog");
+                tabs->setCurrentIndex(0);
+            }
+        }
 
         // ---- 书签 / 目录面板：读既有目录 → 显隐 → 双击跳页 → 上移下移 → 删除 → 应用 ----
         {
