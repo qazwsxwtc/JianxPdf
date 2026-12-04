@@ -367,6 +367,13 @@ password sample there are 3 extra job assertions, and the 2 "valid range" checks
   strikeout and squiggly each run once with the right count and the right `AnnotKind`; `Delete this text`
   leaves its log line; `Change this text` takes the selected text as the prefill and the result's `pageText`
   contains the newly written string.
+- **Font submenu on the context menu**: with text selected, `Font` is enabled and expands to Bold / Italic /
+  Font Color / Font Size. Bold and Italic are checkable — Latin text uses the real weights
+  (`Helvetica-Bold` / `-Oblique` / `-BoldOblique`), CJK is faked by drawing the same run twice shifted by
+  3.5% of the size plus a text-matrix shear. Font Color offers 12 swatches, `Automatic (Black)` and
+  `More Colors…`; Font Size is the Word size table (Chuhao 42 … No.8 5) plus `Other Sizes…`. Every click
+  re-typesets the selected lines from the untouched source file (nothing stacks), and the selection is
+  restored afterwards so the next item can be applied
 - **No cross-column bleeding**: dragging in the right column of page 1 selects about 670 characters whose
   blocks all sit right of 300 pt and whose text is the right-hand run (`this line`) with no left-column
   sentences; a short drag in the left column does not select the whole page (fewer than 900 characters,
@@ -660,6 +667,15 @@ still works: with nothing selected the same items behave exactly as before.
 | `Highlight selection` / `Underline` / `Strikeout` / `Squiggly selection` | One annotation per selected line, each hugging its own line instead of one big rectangle that also paints the leading between lines |
 | `Change this text… (use selection)` | The original text comes from the selection (no more guessing what is inside a rectangle); the new text is written back into the selection's bounding box, sized off the first line, and identical text elsewhere is untouched |
 | `Delete this text (use selection)` | Deletes that bounding box outright, with no input dialog |
+
+The `Font` submenu (Bold / Italic / Font Color / Font Size) is enabled only with a selection, and each item
+applies immediately:
+
+| Sub-item | What gets written |
+| --- | --- |
+| `Bold` / `Italic` | Checkable. Latin uses the real weights (`Helvetica-Bold` / `-Oblique` / `-BoldOblique`); CJK has no embeddable bold, so the same run is drawn twice offset by 3.5% of the size, and italic is a 12° text-matrix shear (it may stick slightly past the original line box) |
+| `Font Color` | 12 swatches plus `Automatic (Black)` and `More Colors…` (system colour picker); cancelling the picker changes nothing |
+| `Font Size` | Word's size table: Chuhao 42 / Xiaochu 36 / No.1 26 … No.8 5, plus `Other Sizes…` (5–200 pt, 1 pt = 1/72 inch as in Word); with no explicit size the line keeps its original size |
 
 Cross-page selections only apply to the **first page** for change/delete, and the log says so
 (`Cross-page selection: changing / deleting text applies to page N only`). Output goes to

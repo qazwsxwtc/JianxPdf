@@ -276,6 +276,20 @@ PageItem(QLabel)                     <- 位图仍归 QLabel 画，选中的蓝�
   （跳过行首空白、同行 `united` 合并，坐标仍是显示空间 pt）。高亮/下划线/删除线/波浪线
   按块各写一条 `AnnotSpec`（多行不会盖成一个涂满行距的大方块）；改字/删字取第一页那几行的
   外接矩形，`prefill` 直接用 `selectedText()`，不再靠 `textInRect` 猜。跨页选区只处理第一页并写日志。
+  `SelectionBlock` 还带 `size`（这一行原来的字号，取块内最大的 `TextChar.size`）：改字体时按它重排，
+  用"框高 × 0.82"估会越改越小。
+
+- **改字体 = 按新字体重排这一行**，不是给原文加"粗体属性"。`ReplaceOptions.bold/italic` 传到
+  `TextPlacement`，`writeTextLayer` 建 4 套 base14（`Helv/HelvB/HelvI/HelvBI`，即 Helvetica 的
+  Regular/Bold/Oblique/BoldOblique）：拉丁走真字重，汉字没法嵌真粗体（要带十几 MB 字体）就
+  把同一串**再描一遍、右移 `0.035 * size`** 做仿粗，斜体统一用文本矩阵 `1 0 0.21 1 x y Tm` 错切。
+  代价：斜体会略微超出原行框右边界，中文的"粗"是描出来的、不如真字重硬朗。
+- **连着改必须每次都从原稿重写**：底层的旧文字一直留在页面里（覆盖法），如果在已经写过的产物上
+  再写一遍，`pageText` 就会读到三份。`MainWindow` 在第一次点心时记下 `selFontBase_`（当时的文件）
+  和这一次的 `selFontBlocks_`，之后每次改都从 `selFontBase_` 出发逐块 `replaceTextAt`，
+  中间件落临时文件、末块落 `_已编辑.pdf`；写完 `reloadAfterInline` 再 `selectRect()` 把同一段选回去，
+  用户可以接着调下一项。开始新选区（`selectionStarted`）时把累计的粗/斜/色/字号一起清掉，
+  否则第二段文字会带着上一段的字号和颜色。
 
    预览里就地编辑的三条约定
 
@@ -285,8 +299,12 @@ PageItem(QLabel)                     <- 位图仍归 QLabel 画，选中的蓝�
    现在 `textInRect` 只用来给输入框当默认值；预览里已经有选区时，原文直接取 `selectedText()`
    （`applyInlineEdits(areas, prefill)` 的第二个参数），比猜矩形里的字准。
 
-2. **两种写法的区别只在 backdrop**。`replaceTextAt` 先铺白底再写字（`writeTextLayer(..., backdrop=true)`，
-   白块只向下外扩 2pt，不切上一行降部），`addTextAt` 不铺底、不碰原文（`backdrop=false`）。
+2. **两种写法的区别只在 backdrop**。`replaceTextAt` 先铺白底再写字（`writeTextLayer(..., backdrop=true)`），
+   `addTextAt` 不铺底、不碰原文（`backdrop=false`）。
+   白底盖的是**这一行的字墨**，不是整个命中框：字符的命中框往往有 1.4 倍行高，相邻两行的框会互相重叠，
+   按框铺白底就会把上下两行的字各切掉一截（踩过：改字体后整段文字只剩半个字高）。
+   现在按 `y1 - 1.06*size ~ y1 + 0.30*size` 铺，并且**所有白底先铺完再统一写字**（两遍循环），
+   后写的行不会盖住先写的行。
    两者共用 `writeTextAtRect`：`openPdfForEdit` → 页码越界报 `InvalidArgument`（提示这里要 0 基）→
    `estTextWidth` 收窄右边界（与 `writeReplaceText` 同一套算法，避免横向拉伸）→ `writeTextLayer` → `pdf_save_document`
    （`writeOptions()`，不做字体子集化）。字号 `fontSize>0` 用之，否则按框高 0.82 倍；超框宽缩字号（最小 4pt），不压扁。

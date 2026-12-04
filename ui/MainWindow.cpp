@@ -8,6 +8,8 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QColor>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QCursor>
@@ -42,6 +44,8 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QSpinBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStringList>
@@ -309,6 +313,15 @@ MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr
     // 预览里选字复制成功后写一行日志：用户能确认"确实复制到了"，不用去黏贴一下才知道
     connect(viewer_, &PdfViewWidget::selectionCopied, this, [this](const QString& text) {
         appendLog(TR("已复制预览里选中的 %1 个字符").arg(text.size()));
+    });
+    // 重新按下开始选新的一段：之前那次"改字体"的上下文作废（下次点字体菜单以新文件为准）
+    connect(viewer_, &PdfViewWidget::selectionStarted, this, [this] {
+        selFontActive_ = false;
+        selFontBlocks_.clear();
+        selFontBase_.clear();
+        // 新选区从头开始：上一段调的粗/斜/颜色/字号不该跟过来
+        // （Word 里换一段字，字体取的是那段文字自己的样子）
+        selFont_ = SelectionFont{};
     });
 
     // core 的 JobQueue 在 worker 线程回调，这里用 QueuedConnection 切回 UI 线程
@@ -835,6 +848,79 @@ void MainWindow::showPreviewMenu(int page, const QPoint& globalPos) {
     add(TR("在这里加文字…（拖框后打字）"), InlineAddText);
     add(TR("换这里的图片…（拖框后选图）"), InlineReplaceImage);
     menu.addSeparator();
+
+    // ---- 字体：选着字的时候才给，展开就是加粗 / 斜体 / 字体颜色 / 字体大小 ----
+    // 每一项的 data 是 "font:xxx" 字符串，和下面 InlineAction 的整数 data 区分开
+    QMenu* fontMenu = menu.addMenu(TR("字体"));
+    fontMenu->setEnabled(hasSel);
+    if (!hasSel) fontMenu->setToolTip(TR("先在页面上按住左键拖动选中一段文字"));
+    QAction* boldAct = fontMenu->addAction(TR("加粗"));
+    boldAct->setCheckable(true);
+    boldAct->setChecked(hasSel && selFont_.bold);
+    boldAct->setData(QStringLiteral("font:bold"));
+    QAction* italicAct = fontMenu->addAction(TR("斜体"));
+    italicAct->setCheckable(true);
+    italicAct->setChecked(hasSel && selFont_.italic);
+    italicAct->setData(QStringLiteral("font:italic"));
+    QMenu* colorMenu = fontMenu->addMenu(TR("字体颜色"));
+    {
+        // 常用色板：第一个是 Word 里的「自动」（就是黑），其余是几个一眼能认出来的颜色。
+        // 小色块用 QPixmap 现画，不额外带图标资源
+        struct Swatch {
+            const char* hex;
+            const char* zh;
+        };
+        static const Swatch kSwatches[] = {
+            {"", "自动（黑）"}, {"#000000", "黑"},   {"#595959", "深灰"}, {"#A6A6A6", "灰"},
+            {"#C00000", "红"},  {"#ED7D31", "橙"},  {"#FFC000", "黄"},   {"#00B050", "绿"},
+            {"#00B0F0", "青"},  {"#0070C0", "蓝"},  {"#7030A0", "紫"},   {"#FFFFFF", "白"},
+        };
+        for (const Swatch& s : kSwatches) {
+            const QColor color(s.hex[0] == '\0' ? "#000000" : s.hex);
+            QPixmap chip(14, 14);
+            chip.fill(color);
+            QPainter pen(&chip);
+            pen.setPen(QColor(0, 0, 0, 90));
+            pen.drawRect(0, 0, chip.width() - 1, chip.height() - 1);
+            pen.end();
+            QAction* act = colorMenu->addAction(QIcon(chip), TR(s.zh));
+            act->setData(QStringLiteral("font:color:%1").arg(QString::fromLatin1(s.hex)));
+        }
+        colorMenu->addSeparator();
+        QAction* more = colorMenu->addAction(TR("更多颜色…"));
+        more->setData(QStringLiteral("font:color:custom"));
+    }
+    QMenu* sizeMenu = fontMenu->addMenu(TR("字体大小"));
+    {
+        // Word 的字号表（磅值和「初号…八号」的对应关系与 Word 一致）
+        struct WordSize {
+            const char* zh;
+            const char* pt;
+        };
+        static const WordSize kSizes[] = {
+            {"初号", "42"},  {"小初", "36"},  {"一号", "26"},  {"小一", "24"},  {"二号", "22"},
+            {"小二", "18"},  {"三号", "16"},  {"小三", "15"},  {"四号", "14"},  {"小四", "12"},
+            {"五号", "10.5"}, {"小五", "9"},  {"六号", "7.5"}, {"小六", "6.5"}, {"七号", "5.5"},
+            {"八号", "5"},
+        };
+        for (const WordSize& s : kSizes) {
+            const QString pt = QString::fromLatin1(s.pt);
+            // 中文界面显示「五号（10.5）」，英文界面没有对应的字号名，只显示磅值
+            const QString label = pw::i18n::effective() == pw::i18n::Lang::En
+                                      ? TR("%1 磅").arg(pt)
+                                      : QStringLiteral("%1（%2）").arg(TR(s.zh), pt);
+            QAction* act = sizeMenu->addAction(label);
+            act->setData(QStringLiteral("font:size:%1").arg(pt));
+            if (hasSel && qAbs(selFont_.sizePt - pt.toDouble()) < 0.01) {
+                act->setCheckable(true);
+                act->setChecked(true);
+            }
+        }
+        sizeMenu->addSeparator();
+        QAction* custom = sizeMenu->addAction(TR("其它字号…"));
+        custom->setData(QStringLiteral("font:size:custom"));
+    }
+    menu.addSeparator();
     add(TR("在第 %1 页加书签").arg(page), InlineBookmark);
     add(TR("取消框选"), InlineCancel);
     menu.addSeparator();
@@ -850,6 +936,11 @@ void MainWindow::showPreviewMenu(int page, const QPoint& globalPos) {
     }
     if (chosen == printPageAct) {
         openPrintDialog(page);
+        return;
+    }
+    // 「字体」子菜单里的项用字符串 data（font:…），和下面 InlineAction 的整数 data 分开走
+    if (chosen->data().typeId() == QMetaType::QString) {
+        setSelectionFontFromMenu(chosen);
         return;
     }
     const int action = chosen->data().toInt();
@@ -912,6 +1003,166 @@ void MainWindow::applyInlineEditSelection(int action) {
 
 void MainWindow::applyInlineEdit(int page, const QRectF& rect) {
     applyInlineEdits({{page, rect}}, QString());
+}
+
+void MainWindow::setSelectionFontFromMenu(QAction* chosen) {
+    if (chosen == nullptr || viewer_ == nullptr || !viewer_->hasSelection()) return;
+    const QStringList parts = chosen->data().toString().split(QLatin1Char(':'));
+    if (parts.size() < 2) return;
+    const QString what = parts.at(1);
+    const QString spec = parts.mid(2).join(QLatin1Char(':'));
+    if (what == QLatin1String("bold")) {
+        selFont_.bold = !selFont_.bold;
+    } else if (what == QLatin1String("italic")) {
+        selFont_.italic = !selFont_.italic;
+    } else if (what == QLatin1String("color")) {
+        if (spec == QLatin1String("custom")) {
+            const QColor start(selFont_.colorHex.isEmpty() ? QStringLiteral("#000000")
+                                                           : selFont_.colorHex);
+            const QColor picked = QColorDialog::getColor(start, this, TR("选字体颜色"));
+            if (!picked.isValid()) return;  // 取消：什么都不改
+            selFont_.colorHex = picked.name();
+        } else {
+            selFont_.colorHex = spec;  // 空串 = 自动（黑）
+        }
+    } else if (what == QLatin1String("size")) {
+        if (spec == QLatin1String("custom")) {
+            bool ok = false;
+            const double value = QInputDialog::getDouble(
+                this, TR("字体大小"), TR("磅值（5–200，和 Word 一样 1 磅 = 1/72 英寸）："),
+                selFont_.sizePt > 0.0 ? selFont_.sizePt : 12.0, 5.0, 200.0, 1, &ok);
+            if (!ok) return;
+            selFont_.sizePt = value;
+        } else {
+            selFont_.sizePt = spec.toDouble();
+        }
+    } else {
+        return;
+    }
+    applySelectionFont();
+}
+
+// 把选中文字按 selFont_ 重新排一遍：逐行"白底盖原文 + 写新字"。
+// 每次都从 selFontBase_（这段文字还没被改过的那份文件）出发，所以连着调加粗→斜体→颜色
+// 不会在已经写过的字上再盖一遍（那样复制出来就是双份文字）。
+void MainWindow::applySelectionFont() {
+    if (viewer_ == nullptr) return;
+    auto backend = converter_ ? converter_->pdfBackend() : nullptr;
+    if (backend == nullptr) return;
+    if (!selFontActive_) {
+        const QString path = viewer_->currentPath();
+        const QVector<PdfViewWidget::SelectionBlock> blocks = viewer_->selectionBlocks();
+        if (path.isEmpty() || blocks.isEmpty()) return;
+        selFontBase_ = path;
+        selFontBlocks_.clear();
+        for (const PdfViewWidget::SelectionBlock& b : blocks) {
+            selFontBlocks_.append(SelectionRun{b.page, b.rect, b.text, b.size});
+        }
+        selFontPage_ = blocks.first().page;
+        selFontActive_ = true;
+    }
+    if (selFontBlocks_.isEmpty()) return;
+    if (viewer_->currentPath() != selFontBase_ &&
+        viewer_->currentPath() != inlineOutputPath(selFontBase_)) {
+        // 预览已经换到别的文件上（用户打开了新文件）：这段文字的对不上，重来一次
+        selFontActive_ = false;
+        applySelectionFont();
+        return;
+    }
+
+    const QString output = inlineOutputPath(selFontBase_);
+    const QFileInfo outInfo(output);
+    const bool inPlace =
+        QFileInfo(output).absoluteFilePath() == QFileInfo(selFontBase_).absoluteFilePath();
+    QString target = output;
+    if (inPlace) {
+        target = QDir(outInfo.absolutePath())
+                     .filePath(outInfo.completeBaseName() +
+                               TR("_编辑中_%1.pdf").arg(QDateTime::currentMSecsSinceEpoch()));
+    }
+
+    pw::ReplaceOptions opts;
+    opts.bold = selFont_.bold;
+    opts.italic = selFont_.italic;
+    opts.colorHex = selFont_.colorHex.toStdString();
+
+    QVector<int> todo;
+    for (int i = 0; i < selFontBlocks_.size(); ++i) {
+        if (!selFontBlocks_.at(i).text.trimmed().isEmpty()) todo.append(i);
+    }
+    if (todo.isEmpty()) return;
+
+    const int savedScroll = viewer_->verticalScrollValue();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString input = selFontBase_;
+    QStringList temps;
+    pw::Status st;
+    bool failed = false;
+    for (int n = 0; n < todo.size(); ++n) {
+        const SelectionRun& b = selFontBlocks_.at(todo.at(n));
+        const bool last = (n == todo.size() - 1);
+        const QString dest =
+            last ? target
+                 : QDir(QDir::tempPath())
+                       .filePath(QStringLiteral("jianxpdf-font-%1-%2.pdf")
+                                     .arg(QCoreApplication::applicationPid())
+                                     .arg(n));
+        if (!last) temps << dest;
+        pw::RectD rect;
+        rect.x0 = b.rect.left();
+        rect.y0 = b.rect.top();
+        rect.x1 = b.rect.right();
+        rect.y1 = b.rect.bottom();
+        // 没指定字号就按这一行原来的字号重排：用框高乘系数会越改越小
+        opts.fontSize = selFont_.sizePt > 0 ? selFont_.sizePt : b.size;
+        st = backend->replaceTextAt(pw::fsPath(input.toUtf8().toStdString()),
+                                    pw::fsPath(dest.toUtf8().toStdString()), b.page - 1, rect,
+                                    b.text.toStdString(), opts);
+        if (!st.ok()) {
+            failed = true;
+            break;
+        }
+        input = dest;
+    }
+    QApplication::restoreOverrideCursor();
+    for (const QString& tmp : temps) QFile::remove(tmp);
+    if (failed) {
+        if (inPlace) QFile::remove(target);
+        showMessageBox(this, TR("没改成"), QString::fromStdString(st.toString()));
+        appendLog(TR("改字体失败: ") + QString::fromStdString(st.toString()));
+        return;
+    }
+
+    if (inPlace) {
+        if (viewer_ != nullptr) viewer_->closeDocument();
+        const bool removed = QFile::remove(output);
+        if (!QFile::rename(target, output)) {
+            appendLog(TR("换名失败（旧件删除%1），结果留在: %2")
+                          .arg(removed ? TR("成功") : TR("没成功"))
+                          .arg(target));
+            return;
+        }
+    }
+
+    QStringList marks;
+    if (selFont_.bold) marks << TR("加粗");
+    if (selFont_.italic) marks << TR("斜体");
+    if (!selFont_.colorHex.isEmpty()) marks << TR("颜色 %1").arg(selFont_.colorHex);
+    if (selFont_.sizePt > 0.0) marks << TR("%1 磅").arg(selFont_.sizePt);
+    if (marks.isEmpty()) marks << TR("原来这样");
+    appendLog(TR("选中 %1 行改成：%2 -> %3")
+                  .arg(todo.size())
+                  .arg(marks.join(TR("、")))
+                  .arg(QFileInfo(output).fileName()));
+
+    QRectF box;
+    for (const SelectionRun& b : selFontBlocks_) {
+        if (b.page != selFontPage_) continue;
+        box = box.isNull() ? b.rect : box.united(b.rect);
+    }
+    reloadAfterInline(output, selFontPage_, savedScroll);
+    // 写完之后把同一段重新选上：用户可以接着调下一项（加粗完了再调颜色）
+    viewer_->selectRect(selFontPage_, box);
 }
 
 void MainWindow::applyInlineEdits(const QVector<QPair<int, QRectF>>& areas, const QString& prefill) {

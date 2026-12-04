@@ -33,6 +33,24 @@ class QTreeWidgetItem;
 class PdfViewWidget;
 class LibreOfficeDownloader;
 
+// 选中文字当前累计的字体：右键「字体」子菜单里每点一项改一个字段，然后整段按它重排一次。
+// 放在类外面是因为 moc 不接受写在 slots 区里的嵌套类型。
+struct SelectionFont {
+    bool bold = false;
+    bool italic = false;
+    QString colorHex;    // 空 = 黑色（Word 里的「自动」）
+    double sizePt = 0.0; // 0 = 跟着原行高
+};
+
+// 一段待改字体的行块：页号 + 这一行的框 + 这一行的原文。
+// 记下原文是必须的——每次改字体都从原来那份文件重写，得知道每行该写什么。
+struct SelectionRun {
+    int page = 1;
+    QRectF rect;
+    QString text;
+    double size = 0;  // 原来这行的字号（pt）；用户没指定字号时按它重排
+};
+
 // 界面层只做三件事：收文件、显示预览、把任务丢给 core 的 JobQueue / PdfBackend。
 // 所有格式转换/PDF 处理逻辑都在 core，界面里不出现任何业务判断。
 //
@@ -118,6 +136,13 @@ private slots:
     // 一次写多个区域（多行高亮就是每行一条批注）；prefill 是选中文字的纯文本，
     // 改字时当输入框默认值（没有选区时才回退到 textInRect 取原文）
     void applyInlineEdits(const QVector<QPair<int, QRectF>>& areas, const QString& prefill);
+
+    // ---- 选中文字的字体：加粗 / 斜体 / 颜色 / 字号 ----
+    // 做法是"把这一行按新字体重排一遍"（白底盖住原文再写回去），所以每改一次都要从
+    // **最初那份文件**重新写，否则第二次会叠在已经写过的字上，复制出来就是两遍。
+    // 点一项就立刻按当前累计的字体写一次；selFontBase_ 是这段文字"还没被改过"的那份文件
+    void applySelectionFont();
+    void setSelectionFontFromMenu(QAction* chosen);
 
 protected:
     // 从资源管理器把文件拖到窗口任意位置都能入列
@@ -256,6 +281,15 @@ private:
     // 冒烟用：非空时 applyInlineEdit 不弹输入框，直接用这里的文本
     QString inlineTextForTest_;
     bool inlineTextForTestSet_ = false;
+
+    // ---- 选中文字的字体（右键「字体」子菜单）----
+    SelectionFont selFont_;
+    // 这一段文字改字体时"以哪份文件为准"：第一次点字体菜单时记下当时的文件，
+    // 之后每次改都从它重写，避免在已经写过的产物上再盖一遍
+    QString selFontBase_;
+    int selFontPage_ = 1;
+    QVector<SelectionRun> selFontBlocks_;
+    bool selFontActive_ = false;
 
     // ---- 批注草稿 ----
     // 有未保存批注时，viewer 显示的是 annotDraftPath_（临时 PDF）；

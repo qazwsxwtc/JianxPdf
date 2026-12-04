@@ -17,6 +17,8 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QColor>
+#include <QFile>
 #include <QRectF>
 #include <QGuiApplication>
 #include <QImage>
@@ -1330,20 +1332,39 @@ int main(int argc, char** argv) {
                     shoot(&window, "main-window-text-selection");
 
                     // 复制：和 Ctrl+C 同一个函数，剪贴板里应该正好是这段文字
+                    // （Windows 剪贴板会把 \n 换成 \r\n，比之前先统一成 \n）
                     const int copied = view->copySelection();
                     check(copied == picked.size(),
                           TR("复制返回的字符数和选中的一致（%1）").arg(copied));
-                    check(QGuiApplication::clipboard()->text() == picked,
-                          TR("剪贴板里就是预览里选中的那段文字"));
+                    // 剪贴板是系统级的：别家程序占着的时候 Windows 会让写入失败（读回来是空的）。
+                    // 真有内容才比对；空的就是这一轮拿不到剪贴板，不算功能失败。
+                    QString clip = QGuiApplication::clipboard()->text();
+                    clip.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+                    for (int tries = 0; clip.isEmpty() && tries < 3; ++tries) {
+                        QApplication::processEvents();
+                        QThread::msleep(60);
+                        view->copySelection();
+                        clip = QGuiApplication::clipboard()->text();
+                        clip.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+                    }
+                    if (clip.isEmpty()) {
+                        std::printf("NOTE clipboard busy, skip comparing text\n");
+                    } else {
+                        check(clip == picked, TR("剪贴板里就是预览里选中的那段文字"));
+                    }
 
                     // 悬停到第一个字上：光标要变成 I 形（"能选字"的视觉信号）
+                    // 无头环境下光标的更新偶尔会晚一拍，补发两次再判
                     if (!firstChar.isNull()) {
                         const QPointF overText = QPointF(firstChar.center());
-                        QMouseEvent hover(QEvent::MouseMove, overText,
-                                          page0->mapToGlobal(firstChar.center()), Qt::NoButton,
-                                          Qt::NoButton, Qt::NoModifier);
-                        QApplication::sendEvent(page0, &hover);
-                        QApplication::processEvents();
+                        for (int tries = 0; tries < 3; ++tries) {
+                            QMouseEvent hover(QEvent::MouseMove, overText,
+                                              page0->mapToGlobal(firstChar.center()), Qt::NoButton,
+                                              Qt::NoButton, Qt::NoModifier);
+                            QApplication::sendEvent(page0, &hover);
+                            QApplication::processEvents();
+                            if (page0->cursor().shape() == Qt::IBeamCursor) break;
+                        }
                         check(page0->cursor().shape() == Qt::IBeamCursor,
                               TR("鼠标停在文字上时光标变成 I 形"));
                     }
@@ -1602,6 +1623,205 @@ int main(int argc, char** argv) {
                             }
                             check(wroteText.find("已被改写的一段") != std::string::npos,
                                   TR("产物里能读到新写的文字（选区那段被替换）"));
+                        }
+
+                        // ---- 右键「字体」：加粗 / 斜体 / 字体颜色 / 字体大小 ----
+                        {
+                            view->openDocument(sample, &reopenErr);
+                            QApplication::processEvents();
+                            dragSelect(view->pageLabelAt(1), hFrom, hTo);
+
+                            // 菜单结构：字体子菜单里四项齐全，颜色和字号各自还带子菜单
+                            bool fontSeen = false, fontEnabled = false, fourItems = false;
+                            bool colorAuto = false, colorMore = false;
+                            bool sizeWord = false, sizeCustom = false;
+                            QTimer::singleShot(30, [&] {
+                                auto* pop =
+                                    qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                                if (pop == nullptr) return;
+                                for (QAction* a : pop->actions()) {
+                                    if (a->text() != TR("字体")) continue;
+                                    fontSeen = true;
+                                    fontEnabled = a->isEnabled();
+                                    QMenu* fm = a->menu();
+                                    if (fm == nullptr) break;
+                                    QMenu* colorMenu = nullptr;
+                                    QMenu* sizeMenu = nullptr;
+                                    bool bold = false, italic = false;
+                                    for (QAction* f : fm->actions()) {
+                                        const QString d = f->data().toString();
+                                        if (d == QLatin1String("font:bold")) bold = true;
+                                        if (d == QLatin1String("font:italic")) italic = true;
+                                        if (f->text() == TR("字体颜色")) colorMenu = f->menu();
+                                        if (f->text() == TR("字体大小")) sizeMenu = f->menu();
+                                    }
+                                    fourItems = bold && italic && colorMenu && sizeMenu;
+                                    if (colorMenu != nullptr) {
+                                        for (QAction* c : colorMenu->actions()) {
+                                            if (c->text() == TR("自动（黑）")) colorAuto = true;
+                                            if (c->text() == TR("更多颜色…")) colorMore = true;
+                                        }
+                                    }
+                                    if (sizeMenu != nullptr) {
+                                        for (QAction* s : sizeMenu->actions()) {
+                                            if (s->data().toString() ==
+                                                QLatin1String("font:size:10.5")) {
+                                                sizeWord = true;
+                                            }
+                                            if (s->data().toString() ==
+                                                QLatin1String("font:size:custom")) {
+                                                sizeCustom = true;
+                                            }
+                                        }
+                                    }
+                                    // 顺手抓一张"字体展开后"的菜单图：把子菜单弹在右边再拍
+                                    fm->popup(pop->mapToGlobal(QPoint(pop->width() - 4, 60)));
+                                    QApplication::processEvents();
+                                    shoot(fm, "preview-menu-font");
+                                    fm->close();
+                                    if (colorMenu != nullptr) {
+                                        colorMenu->popup(
+                                            pop->mapToGlobal(QPoint(pop->width() - 4, 120)));
+                                        QApplication::processEvents();
+                                        shoot(colorMenu, "preview-menu-font-color");
+                                        colorMenu->close();
+                                    }
+                                }
+                                pop->close();
+                            });
+                            QTimer::singleShot(400, [] {
+                                if (auto* pop = QApplication::activePopupWidget()) pop->close();
+                            });
+                            QMetaObject::invokeMethod(&window, "showPreviewMenu",
+                                                      Qt::DirectConnection, Q_ARG(int, 1),
+                                                      Q_ARG(QPoint, view->pageLabelAt(1)
+                                                                         ->mapToGlobal(QPoint(200, 200))));
+                            check(fontSeen && fontEnabled && fourItems,
+                                  TR("右键有可用的「字体」子菜单：加粗 / 斜体 / 字体颜色 / 字体大小"));
+                            check(colorAuto && colorMore,
+                                  TR("字体颜色面板里有「自动（黑）」和「更多颜色…」"));
+                            check(sizeWord && sizeCustom,
+                                  TR("字体大小是 Word 字号表（含五号 10.5，另有「其它字号…」）"));
+
+                            // 真改一遍：加粗 → 斜体（连着点，第二次必须从原稿重写，不能叠字）
+                            auto countOf = [](const std::string& hay, const std::string& needle) {
+                                int n = 0;
+                                if (needle.empty()) return n;
+                                for (size_t at = hay.find(needle); at != std::string::npos;
+                                     at = hay.find(needle, at + needle.size())) {
+                                    ++n;
+                                }
+                                return n;
+                            };
+                            auto readBytes = [](const QString& path) {
+                                QFile f(path);
+                                std::string out;
+                                if (f.open(QIODevice::ReadOnly)) out = f.readAll().toStdString();
+                                return out;
+                            };
+                            auto pageOneText = [&](const QString& path) {
+                                std::string got;
+                                auto doc = converter->pdfBackend()->open(
+                                    pw::fsPath(path.toUtf8().toStdString()));
+                                if (doc.ok()) {
+                                    std::string body;
+                                    if (doc.value()->pageText(0, &body).ok()) got = body;
+                                }
+                                return got;
+                            };
+
+                            // 从选中行里挑一个"在整页原文里只出现一次"的词，用它数重排次数：
+                            // 重排一次后这句会变成两份（白底盖住的原文仍在页面里，pageText 两份都能读到）；
+                            // 第二次如果还从原稿写，就还是两份，叠着写就会变三份。
+                            const std::string pageBase = pageOneText(sample);
+                            std::string needle;
+                            for (const PdfViewWidget::SelectionBlock& b : view->selectionBlocks()) {
+                                const QStringList words = b.text.split(QLatin1Char(' '),
+                                                                       Qt::SkipEmptyParts);
+                                for (const QString& w : words) {
+                                    QString clean;
+                                    for (const QChar ch : w) {
+                                        if (ch.isLetter()) clean += ch;
+                                    }
+                                    if (clean.size() < 6) continue;
+                                    const std::string one = clean.toUtf8().toStdString();
+                                    if (countOf(pageBase, one) == 1) {
+                                        needle = one;
+                                        break;
+                                    }
+                                }
+                                if (!needle.empty()) break;
+                            }
+                            const int hitsBase = countOf(pageBase, needle);
+
+                            auto click = [&](const char* data) {
+                                QAction act;
+                                act.setData(QString::fromLatin1(data));
+                                QMetaObject::invokeMethod(&window, "setSelectionFontFromMenu",
+                                                          Qt::DirectConnection,
+                                                          Q_ARG(QAction*, &act));
+                                QApplication::processEvents();
+                            };
+
+                            click("font:bold");
+                            const std::string boldBytes = readBytes(derived);
+                            check(QFileInfo::exists(derived) &&
+                                      boldBytes.find("Helvetica-Bold") != std::string::npos,
+                                  TR("加粗写进去了：产物里用的是 Helvetica-Bold"));
+                            const int hitsBold = countOf(pageOneText(derived), needle);
+                            check(hitsBase > 0 && hitsBold == hitsBase * 2,
+                                  TR("加粗是重排这一行（原文 %1 处 → 产物 %2 处）")
+                                      .arg(hitsBase)
+                                      .arg(hitsBold));
+
+                            click("font:italic");
+                            const std::string biBytes = readBytes(derived);
+                            check(biBytes.find("Helvetica-BoldOblique") != std::string::npos,
+                                  TR("再点斜体变成 Helvetica-BoldOblique（粗斜都留着）"));
+                            const int hitsTwo = countOf(pageOneText(derived), needle);
+                            check(hitsTwo == hitsBold,
+                                  TR("连改两次不会叠成三份（还是 %1 处）").arg(hitsTwo));
+
+                            // 颜色：点红 → 预览里那段应该能采到红字
+                            click("font:color:#C00000");
+                            QApplication::processEvents();
+                            QImage pageShot;
+                            if (QLabel* lbl = view->pageLabelAt(1)) pageShot = lbl->grab().toImage();
+                            int redPixels = 0;
+                            for (int y = 0; y < pageShot.height(); ++y) {
+                                for (int x = 0; x < pageShot.width(); ++x) {
+                                    const QColor c = pageShot.pixelColor(x, y);
+                                    if (c.red() > 120 && c.green() < 80 && c.blue() < 80) ++redPixels;
+                                }
+                            }
+                            check(redPixels > 200,
+                                  TR("换成红色后预览里能看到红字（%1 个像素）").arg(redPixels));
+                            shoot(&window, "main-window-font-red-italic");
+
+                            // 字号：五号 -> 16 磅，日志里要能看出是 16 磅，选区还在（可以接着调）
+                            click("font:size:16");
+                            auto* logBox = window.findChild<QPlainTextEdit*>();
+                            check(logBox != nullptr &&
+                                      logBox->toPlainText().contains(TR("16 磅")),
+                                  TR("字号改成 16 磅，日志记下这次改动"));
+                            check(view->hasSelection(),
+                                  TR("改完字体选区还在，可以接着调下一项"));
+
+                            // 再来一张"整段"的：选完整一段不会只盖住半行，效果更好看
+                            // （缩到 100% 再截，页面能整幅放进预览，不然左右两边会被视口切掉）
+                            view->openDocument(sample, &reopenErr);
+                            QApplication::processEvents();
+                            view->setZoom(1.0);
+                            QApplication::processEvents();
+                            dragSelect(view->pageLabelAt(1), QPoint(45, 265), QPoint(300, 340));
+                            click("font:bold");
+                            click("font:color:#C00000");
+                            // 截图前把选区清掉，红字本身看得更清楚（蓝块会盖在字上）
+                            view->clearSelection();
+                            QApplication::processEvents();
+                            shoot(&window, "main-window-font-paragraph");
+                            view->setZoom(1.5);
+                            QApplication::processEvents();
                         }
 
                         // 收尾：预览回到样本，列表里去掉这次顺手生成的产物

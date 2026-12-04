@@ -841,27 +841,55 @@ QVector<PdfViewWidget::SelectionBlock> PdfViewWidget::selectionBlocks() const {
         int line = -1;
         bool open = false;
         QRectF acc;
+        QString accText;
+        double accSize = 0;
         for (int k = lo; k < hi; ++k) {
             const pw::TextChar& c = (*chars)[k];
             const QRectF r(c.rect.x0, c.rect.y0, c.rect.x1 - c.rect.x0, c.rect.y1 - c.rect.y0);
             if (r.width() <= 0.0 || r.height() <= 0.0) continue;
             const bool blank = QString::fromStdString(c.text).trimmed().isEmpty();
             if (open && line == c.line) {
-                acc = acc.united(r);  // 同一行：接着并（行尾的空格也就不单独成块）
+                // 同一行：接着并（行尾的空格也就不单独成块）。逐词定位的 PDF 没写空格字形，
+                // 空出接近半个字宽时补一个空格，重写这一行时才不会粘成一串
+                if (!blank && !accText.isEmpty() &&
+                    r.left() - acc.right() > qMax(0.3 * c.size, 0.6)) {
+                    accText += QLatin1Char(' ');
+                }
+                acc = acc.united(r);
+                accText += QString::fromStdString(c.text);
+                accSize = qMax(accSize, c.size);
                 continue;
             }
             // 换行了（或这一行还没开始）：先把上一行封块
-            if (open) blocks.push_back(SelectionBlock{page + 1, acc});
+            if (open) blocks.push_back(SelectionBlock{page + 1, acc, accText, accSize});
             open = false;
+            accText.clear();
+            accSize = 0;
             line = c.line;
             // 行首多拖出来的空格/制表：跳过，不然高亮会从行首空出一段
             if (blank) continue;
             acc = r;
+            accText = QString::fromStdString(c.text);
+            accSize = c.size;
             open = true;
         }
-        if (open) blocks.push_back(SelectionBlock{page + 1, acc});
+        if (open) blocks.push_back(SelectionBlock{page + 1, acc, accText, accSize});
     }
     return blocks;
+}
+
+void PdfViewWidget::selectRect(int page, const QRectF& rect) {
+    const int index = page - 1;
+    if (index < 0 || index >= static_cast<int>(pageLabels_.size())) return;
+    const std::vector<pw::TextChar>* chars = pageChars(index);
+    if (chars == nullptr || chars->empty()) return;
+    selAnchor_.page = index;
+    selAnchor_.index = charIndexAt(*chars, rect.topLeft());
+    selFocus_.page = index;
+    selFocus_.index = charIndexAt(*chars, rect.bottomRight());
+    selActive_ = hasTextRange();
+    textDrag_ = false;
+    updateSelectionOverlays();
 }
 
 // 页面重载 / 换文档时也会走这里：状态和蓝块一起清干净
@@ -967,6 +995,7 @@ bool PdfViewWidget::handleTextEvent(QLabel* label, QEvent* event) {
             selActive_ = false;
             textDrag_ = true;
             updateSelectionOverlays();
+            emit selectionStarted();  // 新的一次选择：主窗口把"改字体"的上下文清掉
             return true;
         }
         case QEvent::MouseButtonDblClick: {

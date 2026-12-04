@@ -166,6 +166,11 @@ struct ReplaceOptions {
     bool deleteOnly = false;         // 只删不写：白底覆盖原文（见 replaceText 的说明）
     double fontSize = 0.0;           // 0 = 按命中区域高度自适应
     std::string colorHex;            // 空 = 黑色
+    // 粗体 / 斜体：拉丁字母用 base14 的 Helvetica-Bold / -Oblique / -BoldOblique（真字重）；
+    // 汉字没有可嵌入的粗体（嵌入系统字体动不动十几 MB），走"描两遍 + 错开半个点"的仿粗，
+    // 斜体用文本矩阵错切，两者都是 PDF 里通用的做法，不依赖装了什么字体。
+    bool bold = false;
+    bool italic = false;
     int limit = 0;                   // 0 = 全部替换，>0 只处理前 N 处
     bool caseSensitive = false;
 };

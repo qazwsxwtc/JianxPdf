@@ -4018,6 +4018,8 @@ struct TextPlacement {
     std::string text;
     double fontSize = 0.0;   // 0 用矩形高度
     std::string colorHex;    // 空 = 黑
+    bool bold = false;
+    bool italic = false;
 };
 
 // 写文字时的 run 拆分：可打印 ASCII / Latin-1 走 base14 Helvetica（字宽真实，
@@ -4095,46 +4097,71 @@ int writeTextLayer(fz_context* ctx, pdf_document* doc, int pageIndex,
     const double dispW = double(t.dispbox.x1 - t.dispbox.x0);
     const double dispH = double(t.dispbox.y1 - t.dispbox.y0);
 
-    // base14 Helvetica：拉丁字母用真实字宽，不用 CJK 字体的全角推进
-    fz_font* helv = nullptr;
-    pdf_obj* helvRef = nullptr;
-    fz_try(ctx) {
-        helv = fz_new_base14_font(ctx, "Helvetica");
-        helvRef = pdf_add_simple_font(ctx, doc, helv, PDF_SIMPLE_ENCODING_LATIN);
+    // base14 Helvetica 四个字重/字形：拉丁字母用真实字宽和真字重，
+    // 不用 CJK 字体的全角推进（加粗也不会把字母撑成方块）
+    static const char* const kLatinBase[4] = {"Helvetica", "Helvetica-Bold", "Helvetica-Oblique",
+                                             "Helvetica-BoldOblique"};
+    static const char* const kLatinRes[4] = {"Helv", "HelvB", "HelvI", "HelvBI"};
+    fz_font* latin[4] = {nullptr, nullptr, nullptr, nullptr};
+    pdf_obj* latinRef[4] = {nullptr, nullptr, nullptr, nullptr};
+    for (int k = 0; k < 4; ++k) {
+        fz_try(ctx) {
+            latin[k] = fz_new_base14_font(ctx, kLatinBase[k]);
+            latinRef[k] = pdf_add_simple_font(ctx, doc, latin[k], PDF_SIMPLE_ENCODING_LATIN);
+        }
+        fz_catch(ctx) {
+            pdf_drop_obj(ctx, latinRef[k]);
+            latinRef[k] = nullptr;
+        }
     }
-    fz_catch(ctx) { helvRef = nullptr; }
 
     int written = 0;
     fz_buffer* buf = nullptr;
     pdf_obj* res = nullptr;
     fz_try(ctx) {
         res = pdf_new_dict(ctx, doc, 2);
-        pdf_obj* fonts = pdf_new_dict(ctx, doc, 2);
+        pdf_obj* fonts = pdf_new_dict(ctx, doc, 5);
         pdf_dict_puts(ctx, fonts, "PwText", fontRef);
-        if (helvRef != nullptr) pdf_dict_puts(ctx, fonts, "Helv", helvRef);
+        for (int k = 0; k < 4; ++k) {
+            if (latinRef[k] != nullptr) pdf_dict_puts(ctx, fonts, kLatinRes[k], latinRef[k]);
+        }
         pdf_dict_put_drop(ctx, res, PDF_NAME(Font), fonts);
-        if (helvRef != nullptr) {
-            pdf_drop_obj(ctx, helvRef);
-            helvRef = nullptr;
+        for (int k = 0; k < 4; ++k) {
+            if (latinRef[k] != nullptr) {
+                pdf_drop_obj(ctx, latinRef[k]);
+                latinRef[k] = nullptr;
+            }
         }
 
         buf = fz_new_buffer(ctx, 4096);
-        for (const TextPlacement& it : items) {
-            if (it.rect.empty()) continue;
 
-            // 先铺一块白底盖掉原来的内容。MuPDF 的 redact 在部分文档上删不掉文字
-            // （文字可能藏在嵌套 Form 里），覆盖法更可靠；代价是底层旧文字仍在，
-            // 需要"彻底抹除"场景请用脱敏（redact）功能。
-            if (backdrop) {
-                // 只向下外扩（降部、下划线常伸到命中框下方），上边界不越过 y0，
-                // 否则行距紧的文档会把上一行文字的下半截切掉。
+        // 第一遍只铺白底：把所有要盖掉的旧内容先盖完，第二遍才写字。
+        // 一行一行"盖一块写一块"在行距紧的排版上会出问题——后一行的白底会压住
+        // 前一行文字探出框的半个字头（改字体时字重变粗、字高算得稍大就会露出来）。
+        if (backdrop) {
+            for (const TextPlacement& it : items) {
+                if (it.rect.empty()) continue;
+                // 盖的是"这一行的字墨"，不是整个命中框：命中框往往有 1.4 倍行高，
+                // 相邻两行的框会叠在一起，按框铺白底会把上一行/下一行的字切掉半截。
+                // 以这一行的基线（框底往上 0.25 字高）为参照，上下各留一点点余量。
+                const double size0 =
+                    it.fontSize > 0 ? it.fontSize : (it.rect.y1 - it.rect.y0) * 0.82;
+                double top = it.rect.y1 - size0 * 1.06;
+                double bottom = it.rect.y1 + size0 * 0.30;
+                if (top < it.rect.y0 - 0.4) top = it.rect.y0 - 0.4;
+                if (bottom > it.rect.y1 + 1.2) bottom = it.rect.y1 + 1.2;
+                if (bottom - top < 1.0) top = bottom - 1.0;
                 // 注意 y 方向：显示空间 y 向下、用户空间 y 向上，所以下扩 = 起点减、高度加。
                 fz_append_printf(ctx, buf, "q 1 1 1 rg %.2f %.2f %.2f %.2f re f Q\n",
-                                 it.rect.x0 - 1.0, dispH - it.rect.y1 - 2.0,
-                                 (it.rect.x1 - it.rect.x0) + 2.0, (it.rect.y1 - it.rect.y0) + 2.0);
+                                 it.rect.x0 - 1.0, dispH - bottom,
+                                 (it.rect.x1 - it.rect.x0) + 2.0, bottom - top);
             }
+        }
+
+        for (const TextPlacement& it : items) {
+            if (it.rect.empty()) continue;
             if (it.text.empty()) {
-                ++written;
+                ++written;  // 只删不写（"删掉这里的文字"）：白底已经铺过了
                 continue;
             }
 
@@ -4144,11 +4171,18 @@ int writeTextLayer(fz_context* ctx, pdf_document* doc, int pageIndex,
             const std::vector<TextRun> runs = splitTextRuns(it.text);
             if (runs.empty()) continue;
 
+            // 粗体 / 斜体：拉丁走真字重（Helvetica-Bold / -Oblique / -BoldOblique），
+            // 汉字没法嵌真粗体，走"错开半个点描两遍"的仿粗 + 文本矩阵错切
+            const int style = (it.bold ? 1 : 0) + (it.italic ? 2 : 0);
+            fz_font* latinFont = latin[style] != nullptr ? latin[style] : latin[0];
+            const char* latinName = latin[style] != nullptr ? kLatinRes[style] : "PwText";
+            const double shear = it.italic ? 0.21 : 0.0;  // tan(≈12°)，和常见字体的斜体角度接近
+
             // 新文字比原框长时缩字号，而不是把字横向压扁（压扁会糊成一条线）
             const double boxW = it.rect.x1 - it.rect.x0;
             auto widthOf = [&](double sz) {
                 double w = 0.0;
-                for (const TextRun& r : runs) w += runWidth(ctx, helv, r, sz);
+                for (const TextRun& r : runs) w += runWidth(ctx, latinFont, r, sz);
                 return w;
             };
             if (boxW > 1.0) {
@@ -4164,12 +4198,20 @@ int writeTextLayer(fz_context* ctx, pdf_document* doc, int pageIndex,
 
             double x = it.rect.x0;
             for (const TextRun& r : runs) {
-                const bool useHelv = r.latin && helv != nullptr;
+                const bool useLatin = r.latin && latinFont != nullptr;
                 fz_append_printf(ctx, buf,
-                                 "BT /%s %.3f Tf %.3f %.3f %.3f rg 100 Tz 1 0 0 1 %.2f %.2f Tm <%s> Tj ET\n",
-                                 useHelv ? "Helv" : "PwText", size, color[0], color[1], color[2], x,
-                                 baseline, r.hex.c_str());
-                x += runWidth(ctx, helv, r, size);
+                                 "BT /%s %.3f Tf %.3f %.3f %.3f rg 100 Tz 1 0 %.3f 1 %.2f %.2f Tm<%s> Tj ET\n",
+                                 useLatin ? latinName : "PwText", size, color[0], color[1], color[2],
+                                 shear, x, baseline, r.hex.c_str());
+                // 汉字的仿粗：同一串再描一遍，往右错开 size 的 3.5%（约半个点），
+                // 视觉上多出半根竖笔；拉丁已经是真字重，不再叠加
+                if (it.bold && !useLatin) {
+                    fz_append_printf(ctx, buf,
+                                     "BT /PwText %.3f Tf %.3f %.3f %.3f rg 100 Tz 1 0 %.3f 1 %.2f %.2f Tm<%s> Tj ET\n",
+                                     size, color[0], color[1], color[2], shear, x + size * 0.035,
+                                     baseline, r.hex.c_str());
+                }
+                x += runWidth(ctx, latinFont, r, size);
             }
             ++written;
         }
@@ -4237,7 +4279,10 @@ int writeTextLayer(fz_context* ctx, pdf_document* doc, int pageIndex,
 
     if (buf != nullptr) fz_drop_buffer(ctx, buf);
     if (res != nullptr) pdf_drop_obj(ctx, res);
-    if (helv != nullptr) fz_drop_font(ctx, helv);
+    for (int k = 0; k < 4; ++k) {
+        if (latinRef[k] != nullptr) pdf_drop_obj(ctx, latinRef[k]);
+        if (latin[k] != nullptr) fz_drop_font(ctx, latin[k]);
+    }
     return written;
 }
 
@@ -4384,6 +4429,8 @@ Status writeTextAtRect(fz_context* ctx, const fs::path& input, const fs::path& o
     p.text = opts.deleteOnly ? std::string() : text;
     p.fontSize = opts.fontSize;
     p.colorHex = opts.colorHex;
+    p.bold = opts.bold;
+    p.italic = opts.italic;
     // 新文字比原框短时右边界收一点，避免被横向拉伸（与 writeReplaceText 同一套算法）
     if (!opts.deleteOnly) {
         const double size = p.fontSize > 0 ? p.fontSize : (rect.y1 - rect.y0);

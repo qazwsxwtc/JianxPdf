@@ -100,8 +100,13 @@ public:
     struct SelectionBlock {
         int page = 1;   // 1 基
         QRectF rect;    // 显示空间 pt
+        QString text;   // 这一行选中的文字（重写这一行时用，行内的空格已经补齐）
+        double size = 0;  // 这一行原来的字号（pt）：改字体时按它重排，字号才不会越改越小
     };
     QVector<SelectionBlock> selectionBlocks() const;
+    // 按矩形把选区重新框出来（页号 1 基、显示空间 pt）。改完字体原地重排之后，
+    // 主窗口拿它把刚才那段重新选上，用户才能接着调下一项。
+    void selectRect(int page, const QRectF& rect);
     // 某页第一个字在页面控件里的位置（像素；空矩形 = 这页没有文字层）。
     // 版面坐标不对外暴露，冒烟测试拿它去点一个"确定压在字上"的位置。
     QRect firstCharRect(int page1) const;
@@ -117,6 +122,8 @@ signals:
     void contextMenuRequested(int page, QPoint globalPos);
     // 预览里选中的文字已进剪贴板（主窗口拿去写日志）
     void selectionCopied(const QString& text);
+    // 在页面上重新按下、开始选新的一段（主窗口据此把"改字体"的上下文清掉）
+    void selectionStarted();
 
 protected:
     // Ctrl + 滚轮缩放：滚轮事件落在 QScrollArea 的 viewport 上，只能靠事件过滤器拦
