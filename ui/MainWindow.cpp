@@ -1019,8 +1019,17 @@ void MainWindow::setSelectionFontFromMenu(QAction* chosen) {
         if (spec == QLatin1String("custom")) {
             const QColor start(selFont_.colorHex.isEmpty() ? QStringLiteral("#000000")
                                                            : selFont_.colorHex);
-            const QColor picked = QColorDialog::getColor(start, this, TR("选字体颜色"));
-            if (!picked.isValid()) return;  // 取消：什么都不改
+            // 这里不能用 QColorDialog::getColor()：Windows 上它默认开的是系统原生取色器，
+            // 而我们是"右键菜单刚关掉"就直接弹它，主窗口还没重新拿到激活状态，原生对话框
+            // 会被立刻取消 —— 用户看到的是"挑完颜色点确定没反应"（返回的 QColor 是无效的）。
+            // 用 Qt 自己的取色面板（DontUseNativeDialog）就不受窗口激活状态影响，
+            // 也不受系统主题/DPI 影响，行为在哪台机器上都一样。
+            QColorDialog dlg(start, this);
+            dlg.setOption(QColorDialog::DontUseNativeDialog, true);
+            dlg.setWindowTitle(TR("选字体颜色"));
+            if (dlg.exec() != QDialog::Accepted) return;  // 取消：什么都不改
+            const QColor picked = dlg.currentColor();
+            if (!picked.isValid()) return;
             selFont_.colorHex = picked.name();
         } else {
             selFont_.colorHex = spec;  // 空串 = 自动（黑）
@@ -1052,7 +1061,10 @@ void MainWindow::applySelectionFont() {
     if (!selFontActive_) {
         const QString path = viewer_->currentPath();
         const QVector<PdfViewWidget::SelectionBlock> blocks = viewer_->selectionBlocks();
-        if (path.isEmpty() || blocks.isEmpty()) return;
+        if (path.isEmpty() || blocks.isEmpty()) {
+            appendLog(TR("选区没了，重新拖选一段文字再改字体"));
+            return;
+        }
         selFontBase_ = path;
         selFontBlocks_.clear();
         for (const PdfViewWidget::SelectionBlock& b : blocks) {

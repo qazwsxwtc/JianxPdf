@@ -18,6 +18,7 @@
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QColor>
+#include <QColorDialog>
 #include <QFile>
 #include <QRectF>
 #include <QGuiApplication>
@@ -1797,6 +1798,35 @@ int main(int argc, char** argv) {
                             check(redPixels > 200,
                                   TR("换成红色后预览里能看到红字（%1 个像素）").arg(redPixels));
                             shoot(&window, "main-window-font-red-italic");
+
+                            // 「更多颜色…」：真的把取色面板弹出来，定时器替你点确定。
+                            // （原生取色器在"右键菜单刚关掉"的窗口上会被立刻取消，
+                            //   这里断言弹出来的确实是 Qt 自己的面板，并且颜色真的写进去了）
+                            bool dialogSeen = false;
+                            bool dialogIsQtPanel = false;
+                            QTimer::singleShot(80, [&] {
+                                for (QWidget* w : QApplication::topLevelWidgets()) {
+                                    auto* dlg = qobject_cast<QColorDialog*>(w);
+                                    if (dlg == nullptr || !dlg->isVisible()) continue;
+                                    dialogSeen = true;
+                                    dialogIsQtPanel = true;
+                                    dlg->setCurrentColor(QColor(QStringLiteral("#123456")));
+                                    dlg->accept();
+                                }
+                            });
+                            QAction customAct;
+                            customAct.setData(QStringLiteral("font:color:custom"));
+                            QMetaObject::invokeMethod(&window, "setSelectionFontFromMenu",
+                                                      Qt::DirectConnection,
+                                                      Q_ARG(QAction*, &customAct));
+                            QApplication::processEvents();
+                            check(dialogSeen && dialogIsQtPanel,
+                                  TR("「更多颜色…」弹的是 Qt 自己的取色面板（能在任何窗口激活状态下点确定）"));
+                            auto* logCustom = window.findChild<QPlainTextEdit*>();
+                            check(logCustom != nullptr &&
+                                      logCustom->toPlainText().contains(
+                                          TR("颜色 #123456")),
+                                  TR("面板里挑的颜色点确定后真的写进去了（#123456）"));
 
                             // 字号：五号 -> 16 磅，日志里要能看出是 16 磅，选区还在（可以接着调）
                             click("font:size:16");

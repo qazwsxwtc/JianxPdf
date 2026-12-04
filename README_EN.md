@@ -674,7 +674,7 @@ applies immediately:
 | Sub-item | What gets written |
 | --- | --- |
 | `Bold` / `Italic` | Checkable. Latin uses the real weights (`Helvetica-Bold` / `-Oblique` / `-BoldOblique`); CJK has no embeddable bold, so the same run is drawn twice offset by 3.5% of the size, and italic is a 12° text-matrix shear (it may stick slightly past the original line box) |
-| `Font Color` | 12 swatches plus `Automatic (Black)` and `More Colors…` (system colour picker); cancelling the picker changes nothing |
+| `Font Color` | 12 swatches plus `Automatic (Black)` and `More Colors…` (Qt's own colour panel — OK applies, cancel changes nothing) |
 | `Font Size` | Word's size table: Chuhao 42 / Xiaochu 36 / No.1 26 … No.8 5, plus `Other Sizes…` (5–200 pt, 1 pt = 1/72 inch as in Word); with no explicit size the line keeps its original size |
 
 Cross-page selections only apply to the **first page** for change/delete, and the log says so
