@@ -10,6 +10,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -1278,6 +1279,345 @@ int main(int argc, char** argv) {
                               TR("框选坐标已回填到批注窗口的 x0 框"));
                         check(!view->isSelectMode(), TR("回填后自动退出框选模式（不会误拖下一页）"));
                     }
+                }
+
+                // ---- 文字选中 / 复制：拖出一段字 → Ctrl+C 进剪贴板 ----
+                // 页面是位图，选中全靠 core 的逐字版面自己算，所以这里走的是真实鼠标事件链。
+                if (!pageItems.isEmpty()) {
+                    QLabel* page0 = pageItems.first();
+                    const QRect firstChar = view->firstCharRect(1);
+                    check(!firstChar.isNull(), TR("第 1 页有文字层（能读出逐字版面）"));
+
+                    const QPoint from(40, 40);
+                    const QPoint to(420, 520);
+                    QMouseEvent press(QEvent::MouseButtonPress, QPointF(from),
+                                      page0->mapToGlobal(from), Qt::LeftButton, Qt::LeftButton,
+                                      Qt::NoModifier);
+                    QApplication::sendEvent(page0, &press);
+                    QMouseEvent move(QEvent::MouseMove, QPointF(to), page0->mapToGlobal(to),
+                                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(page0, &move);
+                    QApplication::sendEvent(page0, &move);
+                    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(to),
+                                        page0->mapToGlobal(to), Qt::LeftButton, Qt::NoButton,
+                                        Qt::NoModifier);
+                    QApplication::sendEvent(page0, &release);
+                    QApplication::processEvents();
+
+                    check(view->hasSelection(), TR("在页面上按住左键拖动会选中一段文字"));
+                    const QString picked = view->selectedText();
+                    check(picked.size() > 20, TR("选中的文字不为空（%1 个字符）").arg(picked.size()));
+                    check(picked.contains(QChar('\n')), TR("跨行的选中里带换行（不是一行糊成一条）"));
+                    check(!view->isSelectMode() && !view->isInkMode(),
+                          TR("选字不会误开框选 / 手绘模式"));
+
+                    // 选中块真的画出来了：在拖过的区域里采样，蓝通道应明显高于红通道
+                    // （白纸上盖 27% 的蓝，R≈197 / B≈250；没画出来就是纯白 R=B=255）
+                    {
+                        const QImage shot = page0->grab().toImage();
+                        int bluePixels = 0;
+                        for (int y = from.y() + 20; y < to.y() - 20; y += 20) {
+                            for (int x = from.x() + 20; x < to.x() - 20; x += 20) {
+                                if (x < 0 || y < 0 || x >= shot.width() || y >= shot.height()) continue;
+                                const QColor c = shot.pixelColor(x, y);
+                                if (c.blue() - c.red() > 10) ++bluePixels;
+                            }
+                        }
+                        check(bluePixels > 20,
+                              TR("选中的文字上盖了半透明蓝块（采样命中 %1 处）").arg(bluePixels));
+                    }
+                    // 有图有真相：选中态截一张，蓝块必须贴在字上
+                    shoot(&window, "main-window-text-selection");
+
+                    // 复制：和 Ctrl+C 同一个函数，剪贴板里应该正好是这段文字
+                    const int copied = view->copySelection();
+                    check(copied == picked.size(),
+                          TR("复制返回的字符数和选中的一致（%1）").arg(copied));
+                    check(QGuiApplication::clipboard()->text() == picked,
+                          TR("剪贴板里就是预览里选中的那段文字"));
+
+                    // 悬停到第一个字上：光标要变成 I 形（"能选字"的视觉信号）
+                    if (!firstChar.isNull()) {
+                        const QPointF overText = QPointF(firstChar.center());
+                        QMouseEvent hover(QEvent::MouseMove, overText,
+                                          page0->mapToGlobal(firstChar.center()), Qt::NoButton,
+                                          Qt::NoButton, Qt::NoModifier);
+                        QApplication::sendEvent(page0, &hover);
+                        QApplication::processEvents();
+                        check(page0->cursor().shape() == Qt::IBeamCursor,
+                              TR("鼠标停在文字上时光标变成 I 形"));
+                    }
+
+                    // 右键菜单顶部那条「复制所选文字」在有选中时可用
+                    bool copyItemSeen = false;
+                    bool copyItemEnabled = false;
+                    QTimer::singleShot(30, [&] {
+                        if (auto* pop = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                            const QList<QAction*> acts = pop->actions();
+                            if (!acts.isEmpty()) {
+                                copyItemSeen = acts.first()->text().contains(TR("复制所选文字"));
+                                copyItemEnabled = acts.first()->isEnabled();
+                            }
+                            pop->close();
+                        }
+                    });
+                    QTimer::singleShot(400, [] {
+                        if (auto* pop = QApplication::activePopupWidget()) pop->close();
+                    });
+                    QMetaObject::invokeMethod(&window, "showPreviewMenu", Qt::DirectConnection,
+                                              Q_ARG(int, 1),
+                                              Q_ARG(QPoint, page0->mapToGlobal(QPoint(200, 200))));
+                    check(copyItemSeen && copyItemEnabled,
+                          TR("预览右键菜单顶部有可用的「复制所选文字」"));
+
+                    // 双击选一个词：只有一处、不带换行
+                    QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(firstChar.center()),
+                                    page0->mapToGlobal(firstChar.center()), Qt::LeftButton,
+                                    Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(page0, &dbl);
+                    QApplication::processEvents();
+                    const QString word = view->selectedText();
+                    check(view->hasSelection() && !word.isEmpty() && !word.contains(QChar('\n')) &&
+                              word.size() < 40,
+                          TR("双击选中一个词（%1）").arg(word));
+
+                    // 拖到第 2 页上松手：选中要跨页（两页各自的字都要带出来）
+                    if (pageItems.size() >= 2) {
+                        QLabel* page1 = pageItems.at(1);
+                        const QPoint fromTail(120, 600);
+                        const QPoint toHead(260, 80);
+                        QMouseEvent ppress(QEvent::MouseButtonPress, QPointF(fromTail),
+                                           page0->mapToGlobal(fromTail), Qt::LeftButton,
+                                           Qt::LeftButton, Qt::NoModifier);
+                        QApplication::sendEvent(page0, &ppress);
+                        QMouseEvent pmove(QEvent::MouseMove, QPointF(toHead),
+                                          page1->mapToGlobal(toHead), Qt::NoButton, Qt::LeftButton,
+                                          Qt::NoModifier);
+                        QApplication::sendEvent(page1, &pmove);
+                        QMouseEvent prelease(QEvent::MouseButtonRelease, QPointF(toHead),
+                                             page1->mapToGlobal(toHead), Qt::LeftButton,
+                                             Qt::NoButton, Qt::NoModifier);
+                        QApplication::sendEvent(page1, &prelease);
+                        QApplication::processEvents();
+                        check(view->hasSelection() && view->selectedText().size() > 20,
+                              TR("从第 1 页拖到第 2 页能跨页选中（%1 个字符）")
+                                  .arg(view->selectedText().size()));
+                    }
+
+                    // ---- 双栏页面：右栏也要能选，而且不能把左栏带进来 ----
+                    if (!pageItems.isEmpty()) {
+
+                        QLabel* pageR = pageItems.first();
+                        auto dragOn = [](QLabel* lbl, const QPoint& a, const QPoint& b) {
+                            if (lbl == nullptr) return;
+                            QMouseEvent press(QEvent::MouseButtonPress, QPointF(a),
+                                              lbl->mapToGlobal(a), Qt::LeftButton, Qt::LeftButton,
+                                              Qt::NoModifier);
+                            QApplication::sendEvent(lbl, &press);
+                            QMouseEvent move(QEvent::MouseMove, QPointF(b), lbl->mapToGlobal(b),
+                                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                            QApplication::sendEvent(lbl, &move);
+                            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(b),
+                                                lbl->mapToGlobal(b), Qt::LeftButton, Qt::NoButton,
+                                                Qt::NoModifier);
+                            QApplication::sendEvent(lbl, &release);
+                            QApplication::processEvents();
+                        };
+                        dragOn(pageR, QPoint(540, 240), QPoint(760, 420));
+                        const QString rightPicked = view->selectedText();
+                        check(rightPicked.size() > 20,
+                              TR("双栏页在右栏拖也能选中文字（%1 个字符）").arg(rightPicked.size()));
+                        bool rightSide = !view->selectionBlocks().isEmpty();
+                        for (const PdfViewWidget::SelectionBlock& b : view->selectionBlocks()) {
+                            if (b.rect.left() < 300.0) rightSide = false;  // 栏间空白在 300pt 附近
+                        }
+                        check(rightSide, TR("右栏的选中块不跨到左栏（都在 300 pt 右边）"));
+                        check(rightPicked.contains(QStringLiteral("this line")) &&
+                                  !rightPicked.contains(QStringLiteral("Broker transactions")),
+                              TR("右栏选中的内容就是右栏那段（没带左栏的句子）"));
+                        check(!rightPicked.contains(QStringLiteral("Provisions")) &&
+                                  !rightPicked.contains(QStringLiteral("Instructions for")),
+                              TR("右栏拖选不会把左栏的开头一起选中"));
+                        // 有图有真相：双栏页只框右栏，蓝块不该碰左栏
+                        shoot(&window, "main-window-two-column-right");
+                        std::printf("DEBUG right picked = [%s]\n",
+                                    rightPicked.left(60).toUtf8().constData());
+                    }
+
+                    // ---- 选中文字后右键直接批注 / 改字：不用再拖一次框 ----
+                    // 走的是"菜单点了动作 → startInlineEdit 发现已有选区 → 直接写"的真实链路
+                    {
+                        // 一段"按住左键拖过去"的鼠标事件链，后面几条用例共用
+                        auto dragSelect = [](QLabel* lbl, const QPoint& from, const QPoint& to) {
+                            if (lbl == nullptr) return;
+                            QMouseEvent press(QEvent::MouseButtonPress, QPointF(from),
+                                              lbl->mapToGlobal(from), Qt::LeftButton,
+                                              Qt::LeftButton, Qt::NoModifier);
+                            QApplication::sendEvent(lbl, &press);
+                            QMouseEvent move(QEvent::MouseMove, QPointF(to), lbl->mapToGlobal(to),
+                                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                            QApplication::sendEvent(lbl, &move);
+                            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(to),
+                                                lbl->mapToGlobal(to), Qt::LeftButton, Qt::NoButton,
+                                                Qt::NoModifier);
+                            QApplication::sendEvent(lbl, &release);
+                            QApplication::processEvents();
+                        };
+
+                        QLabel* pageH = pageItems.first();
+                        const QPoint hFrom(60, 90);
+                        const QPoint hTo(430, 250);
+                        dragSelect(pageH, hFrom, hTo);
+
+                        const QVector<PdfViewWidget::SelectionBlock> blocks = view->selectionBlocks();
+                        check(!blocks.isEmpty() && blocks.first().page == 1,
+                              TR("选区按行拆成块（%1 块，都在第 1 页）").arg(blocks.size()));
+                        bool inside = !blocks.isEmpty();
+                        for (const PdfViewWidget::SelectionBlock& b : blocks) {
+                            if (b.page != 1 || b.rect.left() < -1.0 || b.rect.top() < -1.0 ||
+                                b.rect.right() > 600.0 || b.rect.bottom() > 800.0) {
+                                inside = false;
+                            }
+                        }
+                        check(inside, TR("选区块的坐标落在页面范围内（显示空间 pt，能直接当批注框）"));
+                        {
+                            double b = -1e9;
+                            for (const PdfViewWidget::SelectionBlock& blk : blocks) {
+                                b = qMax(b, blk.rect.bottom());
+                            }
+                            // 这是双栏页：拖选范围只到第 2 段中间，就不该把两栏整页都圈进来
+                            // （按整页纵向找最近行会跳到右栏同高的行，选中范围一路拉到页尾）
+                            const int pickedChars = view->selectedText().size();
+                            check(pickedChars < 900,
+                                  TR("双栏页上拖一小段，不会把整页都选中（%1 个字符）").arg(pickedChars));
+                            check(b < 300.0, TR("选区块停在拖到的那一行附近（底部 %1 pt）")
+                                                 .arg(b, 0, 'f', 1));
+                        }
+
+                        // 有选中时，菜单里那几个"落在文字上"的动作换成"所选文字"
+                        bool hlSeen = false;
+                        bool hlEnabled = false;
+                        bool replaceSeen = false;
+                        QTimer::singleShot(30, [&] {
+                            if (auto* pop = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                                for (QAction* a : pop->actions()) {
+                                    if (a->text() == TR("高亮所选文字")) {
+                                        hlSeen = true;
+                                        hlEnabled = a->isEnabled();
+                                    }
+                                    if (a->text() == TR("改这里的文字…（用选中范围）")) replaceSeen = true;
+                                }
+                                pop->close();
+                            }
+                        });
+                        QTimer::singleShot(400, [] {
+                            if (auto* pop = QApplication::activePopupWidget()) pop->close();
+                        });
+                        QMetaObject::invokeMethod(&window, "showPreviewMenu", Qt::DirectConnection,
+                                                  Q_ARG(int, 1),
+                                                  Q_ARG(QPoint, pageH->mapToGlobal(QPoint(200, 200))));
+                        check(hlSeen && hlEnabled && replaceSeen,
+                              TR("有选中时右键菜单变成「高亮所选文字」「改这里的文字…（用选中范围）」"));
+
+                        // 真跑一次高亮：选了几行就写几条，落到 _已编辑.pdf
+                        const QString base = view->currentPath();
+                        const QFileInfo baseInfo(base);
+                        const QString derived =
+                            baseInfo.absolutePath() + QLatin1Char('/') + baseInfo.completeBaseName() +
+                            TR("_已编辑.pdf");
+                        QMetaObject::invokeMethod(&window, "startInlineEdit", Qt::DirectConnection,
+                                                  Q_ARG(int, 1));
+                        QApplication::processEvents();
+                        check(QFileInfo::exists(derived),
+                              TR("选中文字后点高亮，直接出了 %1").arg(QFileInfo(derived).fileName()));
+                        auto listed = converter->pdfBackend()->listAnnotations(
+                            pw::fsPath(derived.toUtf8().toStdString()), 0);
+                        check(listed.ok() && int(listed.value().size()) == blocks.size(),
+                              TR("高亮真的写成了批注（%1 条）").arg(
+                                  listed.ok() ? int(listed.value().size()) : -1));
+                        check(view->currentPath() == derived, TR("写完预览自动切到产物"));
+                        // 有图有真相：批注层是否贴着每一行（重载后的预览就是产物文件）
+                        shoot(&window, "main-window-selection-highlight");
+
+                        // 恢复成样本，再试「删掉这里的文字（用选中范围）」——这条不弹输入框
+                        QString reopenErr;
+                        check(view->openDocument(sample, &reopenErr),
+                              TR("把预览恢复到样本，继续测删除"));
+                        QApplication::processEvents();
+                        {
+                            dragSelect(view->pageLabelAt(1), QPoint(60, 90), QPoint(430, 250));
+                            QMetaObject::invokeMethod(&window, "startInlineEdit",
+                                                      Qt::DirectConnection, Q_ARG(int, 10));
+                            QApplication::processEvents();
+                            auto* logBox2 = window.findChild<QPlainTextEdit*>();
+                            check(logBox2 != nullptr && logBox2->toPlainText().contains(
+                                                            TR("删掉这里的文字")),
+                                  TR("选一段字点「删掉这里的文字」，日志记下这次改动"));
+                        }
+
+                        // 下划线 / 删除线 / 波浪线：同一条链路，只是批注类型不同
+                        const QVector<QPair<int, int>> lineKinds = {
+                            {2, static_cast<int>(pw::AnnotKind::Underline)},
+                            {3, static_cast<int>(pw::AnnotKind::StrikeOut)},
+                            {4, static_cast<int>(pw::AnnotKind::Squiggly)},
+                        };
+                        for (const QPair<int, int>& one : lineKinds) {
+                            view->openDocument(sample, &reopenErr);
+                            QApplication::processEvents();
+                            dragSelect(view->pageLabelAt(1), QPoint(60, 90), QPoint(430, 250));
+                            const int wantBlocks = view->selectionBlocks().size();
+                            QMetaObject::invokeMethod(&window, "startInlineEdit",
+                                                      Qt::DirectConnection,
+                                                      Q_ARG(int, one.first));
+                            QApplication::processEvents();
+                            auto marks = converter->pdfBackend()->listAnnotations(
+                                pw::fsPath(derived.toUtf8().toStdString()), 0);
+                            bool kindOk = marks.ok() && int(marks.value().size()) == wantBlocks;
+                            if (kindOk) {
+                                for (const pw::AnnotInfo& info : marks.value()) {
+                                    if (static_cast<int>(info.kind) != one.second) kindOk = false;
+                                }
+                            }
+                            check(kindOk, TR("动作 %1 按选区写出 %2 条批注，类型也对")
+                                              .arg(one.first)
+                                              .arg(wantBlocks));
+                        }
+
+                        // 改字：选区原文直接当"原文"，按选中范围的外接矩形写回
+                        view->openDocument(sample, &reopenErr);
+                        QApplication::processEvents();
+                        dragSelect(view->pageLabelAt(1), QPoint(60, 90), QPoint(430, 250));
+                        const QString pickedBefore = view->selectedText();
+                        window.previewInlineEditForTest(9, 1, QRectF(), TR("已被改写的一段"));
+                        QApplication::processEvents();
+                        check(!pickedBefore.isEmpty() && view->currentPath() == derived,
+                              TR("选一段字点「改这里的文字」，按选区写回并切到产物"));
+                        {
+                            auto reopened = converter->pdfBackend()->open(
+                                pw::fsPath(derived.toUtf8().toStdString()));
+                            std::string wroteText;
+                            if (reopened.ok()) {
+                                auto got = reopened.value()->pageText(0, &wroteText);
+                                if (!got.ok()) wroteText.clear();
+                            }
+                            check(wroteText.find("已被改写的一段") != std::string::npos,
+                                  TR("产物里能读到新写的文字（选区那段被替换）"));
+                        }
+
+                        // 收尾：预览回到样本，列表里去掉这次顺手生成的产物
+                        view->openDocument(sample, &reopenErr);
+                        QApplication::processEvents();
+                        if (auto* list = window.findChild<QListWidget*>()) {
+                            for (int i = list->count() - 1; i >= 0; --i) {
+                                if (list->item(i)->data(Qt::UserRole).toString() == derived) {
+                                    delete list->item(i);
+                                }
+                            }
+                        }
+                    }
+
+                    view->clearSelection();
+                    check(!view->hasSelection(), TR("Esc / 清除后不再有选中"));
                 }
 
                 // ---- 窗口是非模态的：弹着的时候主窗口和预览都还能用 ----

@@ -21,6 +21,9 @@ public:
     Status pageText(int, std::string*) const override {
         return Status::error(ErrorCode::BackendMissing, pw::i18n::t("未启用 MuPDF，无法提取文字"));
     }
+    Status pageTextLayout(int, std::vector<TextChar>*) const override {
+        return Status::error(ErrorCode::BackendMissing, pw::i18n::t("未启用 MuPDF，无法提取文字"));
+    }
     Status renderPage(int, float, RasterImage*) const override {
         return Status::error(ErrorCode::BackendMissing, pw::i18n::t("未启用 MuPDF，无法渲染页面"));
     }

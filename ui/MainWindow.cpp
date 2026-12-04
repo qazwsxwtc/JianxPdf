@@ -238,6 +238,22 @@ QString inlineActionName(int action) {
     }
 }
 
+// 哪些动作是"落在文字上"的：预览里选中文字后点它们，直接用选区，不用再拖框。
+// 手绘 / 便签 / 文本框 / 超链接 / 加字 / 换图片 / 书签 都是"先框一个位置"，与选区无关。
+bool actionWorksOnSelection(int action) {
+    switch (action) {
+        case InlineHighlight:
+        case InlineUnderline:
+        case InlineStrikeOut:
+        case InlineSquiggly:
+        case InlineReplaceText:
+        case InlineDeleteText:
+            return true;
+        default:
+            return false;
+    }
+}
+
 }  // namespace
 
 MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr<pw::JobQueue> jobs,
@@ -290,6 +306,10 @@ MainWindow::MainWindow(std::shared_ptr<pw::Converter> converter, std::shared_ptr
     // 预览里右键就出编辑菜单；框选完成直接落到 applyInlineEdit（只有"就地编辑"等着的框才算它的）
     connect(viewer_, &PdfViewWidget::contextMenuRequested, this, &MainWindow::showPreviewMenu);
     connect(viewer_, &PdfViewWidget::rectSelected, this, &MainWindow::applyInlineEdit);
+    // 预览里选字复制成功后写一行日志：用户能确认"确实复制到了"，不用去黏贴一下才知道
+    connect(viewer_, &PdfViewWidget::selectionCopied, this, [this](const QString& text) {
+        appendLog(TR("已复制预览里选中的 %1 个字符").arg(text.size()));
+    });
 
     // core 的 JobQueue 在 worker 线程回调，这里用 QueuedConnection 切回 UI 线程
     jobs_->setListener([this](const pw::JobInfo& info) {
@@ -786,23 +806,32 @@ void MainWindow::showPreviewMenu(int page, const QPoint& globalPos) {
 
     QMenu menu(this);
     menu.setObjectName(QStringLiteral("previewMenu"));
+    // 预览里已经选中了文字：最上面先给「复制所选文字」（Ctrl+C 是同一个动作）
+    QAction* copySelAct = menu.addAction(TR("复制所选文字（Ctrl+C）"));
+    copySelAct->setEnabled(viewer_->hasSelection());
+    if (!copySelAct->isEnabled()) copySelAct->setToolTip(TR("先在页面上按住左键拖动选中一段文字"));
+    menu.addSeparator();
+    // 有选中时，下面这几个"落在文字上"的动作直接吃选区（不再拖框）；没选中才是拖框。
+    // 手绘 / 便签 / 文本框 / 超链接 / 加字 / 换图 这些本来就是"框出一个位置"，与选区无关，保持原样。
+    const bool hasSel = viewer_->hasSelection();
     auto add = [this, &menu](const QString& text, int action) {
         QAction* act = menu.addAction(text);
         act->setData(action);
         return act;
     };
-    add(TR("高亮（拖框）"), InlineHighlight);
-    add(TR("下划线（拖框）"), InlineUnderline);
-    add(TR("删除线（拖框）"), InlineStrikeOut);
-    add(TR("波浪线（拖框）"), InlineSquiggly);
+    add(hasSel ? TR("高亮所选文字") : TR("高亮（拖框）"), InlineHighlight);
+    add(hasSel ? TR("下划线所选文字") : TR("下划线（拖框）"), InlineUnderline);
+    add(hasSel ? TR("删除线所选文字") : TR("删除线（拖框）"), InlineStrikeOut);
+    add(hasSel ? TR("波浪线所选文字") : TR("波浪线（拖框）"), InlineSquiggly);
     add(TR("手绘标记（拖框）"), InlineInk);
     menu.addSeparator();
     add(TR("文本框注释…（拖框后写字）"), InlineFreeText);
     add(TR("便签…（拖框后写字）"), InlineNote);
     add(TR("超链接…（拖框后填网址）"), InlineLink);
     menu.addSeparator();
-    add(TR("改这里的文字…（拖框自动带出原文）"), InlineReplaceText);
-    add(TR("删掉这里的文字（拖框）"), InlineDeleteText);
+    add(hasSel ? TR("改这里的文字…（用选中范围）") : TR("改这里的文字…（拖框自动带出原文）"),
+        InlineReplaceText);
+    add(hasSel ? TR("删掉这里的文字（用选中范围）") : TR("删掉这里的文字（拖框）"), InlineDeleteText);
     add(TR("在这里加文字…（拖框后打字）"), InlineAddText);
     add(TR("换这里的图片…（拖框后选图）"), InlineReplaceImage);
     menu.addSeparator();
@@ -815,6 +844,10 @@ void MainWindow::showPreviewMenu(int page, const QPoint& globalPos) {
 
     QAction* chosen = menu.exec(globalPos);
     if (chosen == nullptr) return;
+    if (chosen == copySelAct) {
+        viewer_->copySelection();  // 复制本身由 selectionCopied 那条链写日志
+        return;
+    }
     if (chosen == printPageAct) {
         openPrintDialog(page);
         return;
@@ -836,6 +869,12 @@ void MainWindow::showPreviewMenu(int page, const QPoint& globalPos) {
 
 void MainWindow::startInlineEdit(int action) {
     if (viewer_ == nullptr) return;
+    // 已经选中了文字、而这个动作又是"落在文字上"的：直接用选区做，不必再拖一次框
+    // （拖框那套仍然留着——没选中时点这些菜单项就是原来的行为）
+    if (viewer_->hasSelection() && actionWorksOnSelection(action)) {
+        applyInlineEditSelection(action);
+        return;
+    }
     inlineAction_ = action;
     viewer_->setSelectMode(true);
     appendLog(TR("「%1」：在第 %2 页（或其它页）上拖一个框，松手即写入；右键可取消")
@@ -843,22 +882,56 @@ void MainWindow::startInlineEdit(int action) {
                   .arg(viewer_->currentPage()));
 }
 
+void MainWindow::applyInlineEditSelection(int action) {
+    if (viewer_ == nullptr) return;
+    const QVector<PdfViewWidget::SelectionBlock> blocks = viewer_->selectionBlocks();
+    if (blocks.isEmpty()) return;
+
+    const QString picked = viewer_->selectedText();
+    if (action == InlineReplaceText || action == InlineDeleteText) {
+        // 改字 / 删字都是"一块"：和拖一个大框等价，取第一页那几行的外接矩形
+        QRectF box;
+        for (const PdfViewWidget::SelectionBlock& b : blocks) {
+            if (b.page != blocks.first().page) continue;
+            box = box.isNull() ? b.rect : box.united(b.rect);
+        }
+        if (blocks.last().page != blocks.first().page) {
+            appendLog(TR("跨页选中：改字 / 删字只处理第 %1 页").arg(blocks.first().page));
+        }
+        inlineAction_ = action;
+        applyInlineEdits({{blocks.first().page, box}}, picked);
+        return;
+    }
+
+    // 高亮 / 下划线 / 删除线 / 波浪线：每一行一块，多行就是多条批注，按原来的页面顺序落
+    QVector<QPair<int, QRectF>> areas;
+    for (const PdfViewWidget::SelectionBlock& b : blocks) areas.append(qMakePair(b.page, b.rect));
+    inlineAction_ = action;
+    applyInlineEdits(areas, picked);
+}
+
 void MainWindow::applyInlineEdit(int page, const QRectF& rect) {
+    applyInlineEdits({{page, rect}}, QString());
+}
+
+void MainWindow::applyInlineEdits(const QVector<QPair<int, QRectF>>& areas, const QString& prefill) {
     const int action = inlineAction_;
-    if (action == 0 || viewer_ == nullptr) return;  // 不是就地编辑在等框选（可能是某个编辑窗口的框选）
+    // 不是就地编辑在等框选（可能是某个编辑窗口的框选），或压根没有区域
+    if (action == 0 || viewer_ == nullptr || areas.isEmpty()) return;
     inlineAction_ = 0;
     viewer_->setSelectMode(false);
 
+    const int page = areas.first().first;
     const QString source = viewer_->currentPath();
     if (source.isEmpty()) return;
     // 重载之后要回到同一处：先把当前滚动位置记下来（closeDocument 会把滚动条归零）
     const int savedScroll = viewer_->verticalScrollValue();
 
     pw::RectD area;
-    area.x0 = rect.left();
-    area.y0 = rect.top();
-    area.x1 = rect.right();
-    area.y1 = rect.bottom();
+    area.x0 = areas.first().second.left();
+    area.y0 = areas.first().second.top();
+    area.x1 = areas.first().second.right();
+    area.y1 = areas.first().second.bottom();
     if (area.empty()) {
         appendLog(TR("框太小了，什么也没改"));
         return;
@@ -888,15 +961,30 @@ void MainWindow::applyInlineEdit(int page, const QRectF& rect) {
         case InlineUnderline:
         case InlineStrikeOut:
         case InlineSquiggly: {
-            pw::AnnotSpec spec;
-            spec.kind = action == InlineHighlight    ? pw::AnnotKind::Highlight
-                        : action == InlineUnderline  ? pw::AnnotKind::Underline
-                        : action == InlineStrikeOut  ? pw::AnnotKind::StrikeOut
-                                                     : pw::AnnotKind::Squiggly;
-            spec.page = page - 1;
-            spec.rect = area;
-            spec.opacity = action == InlineHighlight ? 0.55 : 1.0;
-            std::vector<pw::AnnotSpec> specs{spec};
+            // 选中一段文字时 areas 是"每行一块"：每块一条批注，多行高亮就贴着每一行，
+            // 而不是盖一个大方块把行间空白也涂了。拖框时 areas 只有一块，等于原来的行为。
+            const pw::AnnotKind kind = action == InlineHighlight    ? pw::AnnotKind::Highlight
+                                       : action == InlineUnderline  ? pw::AnnotKind::Underline
+                                       : action == InlineStrikeOut  ? pw::AnnotKind::StrikeOut
+                                                                    : pw::AnnotKind::Squiggly;
+            std::vector<pw::AnnotSpec> specs;
+            specs.reserve(static_cast<std::size_t>(areas.size()));
+            for (const QPair<int, QRectF>& item : areas) {
+                if (item.second.width() < 0.5 || item.second.height() < 0.5) continue;
+                pw::AnnotSpec spec;
+                spec.kind = kind;
+                spec.page = item.first - 1;
+                spec.rect.x0 = item.second.left();
+                spec.rect.y0 = item.second.top();
+                spec.rect.x1 = item.second.right();
+                spec.rect.y1 = item.second.bottom();
+                spec.opacity = action == InlineHighlight ? 0.55 : 1.0;
+                specs.push_back(spec);
+            }
+            if (specs.empty()) {
+                ran = false;
+                break;
+            }
             st = backend->annotate(pw::fsPath(source.toUtf8().toStdString()),
                                    pw::fsPath(target.toUtf8().toStdString()), specs);
             break;
@@ -958,10 +1046,12 @@ void MainWindow::applyInlineEdit(int page, const QRectF& rect) {
         }
         case InlineReplaceText:
         case InlineDeleteText: {
-            // 先把框里的原文读出来（core 的 textInRect），省得用户照着页面手打
-            QString oldText;
-            auto got = backend->textInRect(pw::fsPath(source.toUtf8().toStdString()), page - 1, area);
-            if (got.ok()) oldText = QString::fromStdString(got.value());
+            // 选区给的原文最准（就是用户圈住的那几个字）；拖框路径下才退回 core 的 textInRect
+            QString oldText = prefill;
+            if (oldText.isEmpty()) {
+                auto got = backend->textInRect(pw::fsPath(source.toUtf8().toStdString()), page - 1, area);
+                if (got.ok()) oldText = QString::fromStdString(got.value());
+            }
             oldText.replace('\n', ' ').replace('\r', ' ').replace(QStringLiteral("  "), QStringLiteral(" "));
             oldText = oldText.trimmed();
             if (oldText.isEmpty()) {
@@ -979,7 +1069,7 @@ void MainWindow::applyInlineEdit(int page, const QRectF& rect) {
                 } else {
                     newText = QInputDialog::getText(
                         this, TR("改这里的文字"),
-                        TR("框里的原文已经带出来了（只改这一块，别处的同名文字不动）："),
+                        TR("原文已经带出来了（只改这一块，别处的同名文字不动）："),
                         QLineEdit::Normal, oldText);
                     if (newText.isNull() || newText.isEmpty()) {
                         ran = false;
@@ -989,11 +1079,21 @@ void MainWindow::applyInlineEdit(int page, const QRectF& rect) {
             }
             pw::ReplaceOptions opts;
             opts.deleteOnly = action == InlineDeleteText;
+            // 选区跨了几行：整块盖掉，但字号仍按第一行取，别让一行字被拉到整段那么高
+            pw::RectD writeArea = area;
+            for (const QPair<int, QRectF>& item : areas) {
+                if (item.first != page) continue;
+                writeArea.x0 = qMin(writeArea.x0, item.second.left());
+                writeArea.y0 = qMin(writeArea.y0, item.second.top());
+                writeArea.x1 = qMax(writeArea.x1, item.second.right());
+                writeArea.y1 = qMax(writeArea.y1, item.second.bottom());
+            }
+            if (areas.size() > 1) opts.fontSize = area.height() * 0.82;
             // 按矩形写回，不整篇搜 oldText：同一句在文档里出现多次时，全篇替换会把别处一起改掉；
             // textInRect 取出来的文本带换行时也可能根本搜不到（原来的"改了没反应"就是这个）。
             st = backend->replaceTextAt(pw::fsPath(source.toUtf8().toStdString()),
-                                        pw::fsPath(target.toUtf8().toStdString()), page - 1, area,
-                                        newText.toStdString(), opts);
+                                        pw::fsPath(target.toUtf8().toStdString()), page - 1,
+                                        writeArea, newText.toStdString(), opts);
             break;
         }
         case InlineAddText: {
@@ -1142,10 +1242,15 @@ QString MainWindow::previewAddText(int page, const QRectF& rect, const QString& 
 
 void MainWindow::previewInlineEditForTest(int action, int page, const QRectF& rect,
                                           const QString& text) {
-    inlineAction_ = action;
     inlineTextForTest_ = text;
     inlineTextForTestSet_ = true;
-    applyInlineEdit(page, rect);
+    inlineAction_ = action;
+    // 预览里已经有选区：和右键菜单点动作走同一条分支（"用选中范围"），不弹输入框
+    if (viewer_ != nullptr && viewer_->hasSelection() && actionWorksOnSelection(action)) {
+        applyInlineEditSelection(action);
+    } else {
+        applyInlineEdit(page, rect);
+    }
     inlineTextForTestSet_ = false;
     inlineTextForTest_ = QString();
     inlineAction_ = 0;

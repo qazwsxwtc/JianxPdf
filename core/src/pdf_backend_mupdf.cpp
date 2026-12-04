@@ -263,6 +263,60 @@ public:
         return Status::success();
     }
 
+    // 逐字版面：预览选字用。和 pageText 同一个 stext，只是把每个字的 quad 也带出去。
+    // 空格的保留靠 FZ_STEXT_PRESERVE_WHITESPACE（正文里真有空格才给），
+    // 靠定位排版、压根没写空格字形的 PDF，前端会按字间距自己补空格。
+    Status pageTextLayout(int pageIndex, std::vector<TextChar>* out) const override {
+        if (out == nullptr) return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("out 为空"));
+        out->clear();
+        char msg[512] = {0};
+        bool failed = false;
+
+        fz_page* page = nullptr;
+        fz_stext_page* stext = nullptr;
+        fz_try(ctx_) {
+            page = fz_load_page(ctx_, doc_, pageIndex);
+            fz_stext_options opts{};
+            opts.flags = FZ_STEXT_PRESERVE_LIGATURES | FZ_STEXT_PRESERVE_WHITESPACE;
+            stext = fz_new_stext_page_from_page(ctx_, page, &opts);
+        }
+        fz_catch(ctx_) {
+            std::snprintf(msg, sizeof(msg), "%s", fz_caught_message(ctx_));
+            failed = true;
+        }
+        if (failed) {
+            if (page != nullptr) fz_drop_page(ctx_, page);
+            return Status::error(ErrorCode::IoError, msg);
+        }
+
+        int lineNo = 0;
+        for (fz_stext_block* block = stext->first_block; block != nullptr; block = block->next) {
+            if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+            for (fz_stext_line* line = block->u.t.first_line; line != nullptr; line = line->next) {
+                for (fz_stext_char* ch = line->first_char; ch != nullptr; ch = ch->next) {
+                    // 控制字符（换行、制表）不进版面：换行由 line 号表达，制表没有意义
+                    if (ch->c < 32) continue;
+                    // quad 已经是显示空间（与 textInRect / searchTextInDoc 一致，不能再乘 ctm）
+                    const fz_rect r = fz_rect_from_quad(ch->quad);
+                    TextChar tc;
+                    appendUtf8(&tc.text, ch->c);
+                    tc.rect.x0 = static_cast<double>(r.x0);
+                    tc.rect.y0 = static_cast<double>(r.y0);
+                    tc.rect.x1 = static_cast<double>(r.x1);
+                    tc.rect.y1 = static_cast<double>(r.y1);
+                    tc.line = lineNo;
+                    tc.size = static_cast<double>(ch->size);
+                    out->push_back(std::move(tc));
+                }
+                ++lineNo;  // 空行也要占一个行号，换行判断才不会把上下两行并成一行
+            }
+        }
+
+        fz_drop_stext_page(ctx_, stext);
+        fz_drop_page(ctx_, page);
+        return Status::success();
+    }
+
     Status renderPage(int pageIndex, float zoom, RasterImage* out) const override {
         if (out == nullptr) return Status::error(ErrorCode::InvalidArgument, pw::i18n::t("out 为空"));
         if (zoom <= 0.0f) zoom = 1.0f;

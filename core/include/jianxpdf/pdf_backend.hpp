@@ -28,6 +28,18 @@ struct DocumentInfo {
     std::string backendName;    // "mupdf" / "stub"
 };
 
+// 一页文字的逐字版面：预览里"按住拖动选字、Ctrl+C 复制"就靠它。
+//   rect 是显示空间 pt（左上原点、y 向下），与框选 / 批注 / OCR 同一套坐标，乘 zoom 即像素；
+//   line 相同的字符在同一行，值随阅读顺序（块 → 行）递增，用来判断换行、按行合并高亮块；
+//   text 是 UTF-8：一个连字（ﬁ）或带组合符号的字符可能占多个码位，选中时整块当一个字；
+//   size 是字号（pt），只给"两个词之间的空隙算不算空格"用。
+struct TextChar {
+    std::string text;
+    RectD rect;
+    int line = 0;
+    double size = 0.0;
+};
+
 // 在页面上叠加一张图片（手写签名 / 印章 / 图标）。
 // 与 imageWatermark 的区别：不铺满、不平铺，位置和大小完全由 rect 决定；
 // 与 replaceImage 的区别：不铺白底、不抹原文，只是把图片叠在原有内容上面。
@@ -50,6 +62,9 @@ public:
     virtual Status pageInfo(int pageIndex, PageInfo* out) const = 0;
     // 逐页纯文本；页码越界返回 InvalidArgument
     virtual Status pageText(int pageIndex, std::string* out) const = 0;
+    // 逐字版面（见 TextChar）：给预览的"选中 / 复制"定位用，返回顺序即阅读顺序。
+    // 没有文字层的扫描件返回空表、仍然是成功——界面上表现为"这页选不中字"。
+    virtual Status pageTextLayout(int pageIndex, std::vector<TextChar>* out) const = 0;
     // zoom=1.0 表示 72dpi; 长边超过 Config::renderMaxSide 时后端自行降采样
     virtual Status renderPage(int pageIndex, float zoom, RasterImage* out) const = 0;
 };

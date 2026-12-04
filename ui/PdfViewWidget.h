@@ -4,6 +4,7 @@
 #include <QPointF>
 #include <QRect>
 #include <QRubberBand>
+#include <QString>
 #include <QVector>
 #include <QWidget>
 #include <memory>
@@ -85,6 +86,26 @@ public:
     void setInkMode(bool on);
     bool isInkMode() const { return inkMode_; }
 
+    // ---- 预览里的文字选中 / 复制 ----
+    // 普通模式下在页面上按住左键拖动就能选字（逐字对齐、能跨行跨页），鼠标停在文字上会给
+    // I 形光标；Ctrl+C 或右键菜单「复制所选文字」把纯文本放进剪贴板，Esc 清掉选中。
+    // 扫描件没有文字层时选不中（后端返回空版面），此时这页仍是普通预览。
+    bool hasSelection() const;
+    QString selectedText() const;  // 行间用 \n，跨页再补一个 \n
+    int copySelection();           // 复制并返回字符数（0 = 没选中，剪贴板不动）
+    void clearSelection();
+    // 选中的文字按"行块"给出来（页号 1 基 + 显示空间 pt 矩形）：主窗口拿它直接做
+    // 高亮 / 下划线 / 删除线 / 波浪线，或者当"改这里的文字"的目标范围。
+    // 同一行已经合并成一条，跨页的选中会包含多页的块；没有选中时返回空表。
+    struct SelectionBlock {
+        int page = 1;   // 1 基
+        QRectF rect;    // 显示空间 pt
+    };
+    QVector<SelectionBlock> selectionBlocks() const;
+    // 某页第一个字在页面控件里的位置（像素；空矩形 = 这页没有文字层）。
+    // 版面坐标不对外暴露，冒烟测试拿它去点一个"确定压在字上"的位置。
+    QRect firstCharRect(int page1) const;
+
 signals:
     void pageChanged(int page, int total);
     void zoomChanged(double zoom);
@@ -94,6 +115,8 @@ signals:
     void inkDrawn(int page, const QVector<QPointF>& points);
     // 在某一页上右键（page 1 基；globalPos 给主窗口弹就地编辑菜单用）
     void contextMenuRequested(int page, QPoint globalPos);
+    // 预览里选中的文字已进剪贴板（主窗口拿去写日志）
+    void selectionCopied(const QString& text);
 
 protected:
     // Ctrl + 滚轮缩放：滚轮事件落在 QScrollArea 的 viewport 上，只能靠事件过滤器拦
@@ -122,6 +145,45 @@ private:
     bool handleSelectEvent(QLabel* label, QEvent* event);
     // 手绘：同一条鼠标轨迹采样成折线
     bool handleInkEvent(QLabel* label, QEvent* event);
+
+    // --- 文字选中 ---
+    // 一页的逐字版面：第一次在这页上选字时才向后端要，之后一直留着（一页几 KB）
+    struct PageText {
+        bool loaded = false;
+        std::vector<pw::TextChar> chars;
+    };
+    // 插入位：page 是 0 基页号，index ∈ [0, 该页字数]；page = -1 表示没落在任何页上
+    struct CaretPos {
+        int page = -1;
+        int index = 0;
+        bool valid() const { return page >= 0; }
+        bool operator==(const CaretPos& other) const {
+            return page == other.page && index == other.index;
+        }
+    };
+
+    const std::vector<pw::TextChar>* pageChars(int index) const;
+    // 页面控件上的一个全局坐标 → 插入位（落在页缝里按上下取近的一页）
+    CaretPos caretAt(const QPoint& globalPos) const;
+    // 页坐标 pt → 该页的插入位（先定在哪一栏、再挑纵向最近的行，最后看横向落在第几个字中间）
+    // hintIndex 是拖动的锚点字符下标：鼠标还在同一栏里时只在这一栏里找，双栏页才不会串栏
+    int charIndexAt(const std::vector<pw::TextChar>& chars, const QPointF& pt,
+                    int hintIndex = -1) const;
+    // 光标点是不是压在文字上（悬停换 I 形光标用，比逐字精确命中放宽一点）
+    bool hitTestText(const std::vector<pw::TextChar>& chars, const QPointF& pt) const;
+    // 把 anchor / focus 排成阅读顺序
+    void orderedSelection(CaretPos* from, CaretPos* to) const;
+    // 起止之间到底有没有字（长度为零的选中按"没选"处理）
+    bool hasTextRange() const;
+    void selectWordAt(const CaretPos& pos);
+    void updateSelectionOverlays();
+    // pt（显示空间）↔ 页面控件像素。页面位图被降采样时 label 里是居中留白的，
+    // 所以不能简单乘 zoom，必须按位图实际尺寸和位置换算。
+    void pageScale(int page, double* sx, double* sy, QPointF* offset) const;
+    QRect labelRectOfPt(int page, const pw::RectD& rect) const;
+    QPointF pagePtOfLabel(int page, const QPointF& pos) const;
+    // 普通模式下的选字 / 悬停光标，返回 true 表示已消费事件
+    bool handleTextEvent(QLabel* label, QEvent* event);
 
     std::shared_ptr<pw::IPdfBackend> backend_;
     std::shared_ptr<pw::IPdfDocument> document_;
@@ -165,5 +227,12 @@ private:
     bool inkDrawing_ = false;
     int inkPage_ = 1;
     QVector<QPointF> inkPoints_;
+
+    // 文字选中状态：anchors 是按下那一刻的插入位，focus 跟着鼠标走
+    mutable std::vector<PageText> pageText_;
+    CaretPos selAnchor_;
+    CaretPos selFocus_;
+    bool selActive_ = false;   // 松开鼠标后还留着的那段才算"选中"
+    bool textDrag_ = false;    // 正在按着左键拖（此时还不能算选中，可能是单击）
 };
 

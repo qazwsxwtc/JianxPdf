@@ -353,6 +353,25 @@ password sample there are 3 extra job assertions, and the 2 "valid range" checks
   canvas does not exceed the viewport; after "fit window" there is no horizontal bar and one whole
   page fits the viewport height (later pages continue below); posting a `Ctrl + wheel` event to the
   viewport really increases the zoom factor
+- **Selecting and copying text in the preview**: dragging across a page makes `hasSelection()` true and
+  `selectedText()` contains newlines; grabbing the page widget and sampling a grid of pixels shows the
+  blue channel clearly above the red one inside the dragged area (the wash is really painted, not just a
+  state change); `copySelection()`'s return value and the clipboard both equal the selected text; hovering
+  the first character gives an `IBeamCursor`; the first context-menu entry is `Copy selected text` and it is
+  enabled; a double-click selects a single word (no newline); dragging from page 1 onto page 2 gives a
+  cross-page selection
+- **Annotating / editing straight off the selection**: with text selected the context menu shows
+  `Highlight selection` / `Change this text… (use selection)`; `selectionBlocks()` splits the selection into
+  per-line blocks (all on the same page, all inside the page box); highlighting really produces
+  `_edited.pdf` and `listAnnotations` returns exactly as many annotations as there are blocks; underline,
+  strikeout and squiggly each run once with the right count and the right `AnnotKind`; `Delete this text`
+  leaves its log line; `Change this text` takes the selected text as the prefill and the result's `pageText`
+  contains the newly written string.
+- **No cross-column bleeding**: dragging in the right column of page 1 selects about 670 characters whose
+  blocks all sit right of 300 pt and whose text is the right-hand run (`this line`) with no left-column
+  sentences; a short drag in the left column does not select the whole page (fewer than 900 characters,
+  block bottom below 300 pt) — picking the nearest line by y alone lets the two same-height columns fight and
+  the selection runs to the end of the page
 - **View state persistence**: the smoke test points QSettings at
   `%TEMP%\jianxpdf-ui-smoke-settings` (the real layout is untouched); it switches to right-docked,
   folds the navigation row, hides the log, hides the file list and hides the bookmark panel, then
@@ -616,6 +635,45 @@ disappears when the whole page fits.
 | `Fit width` (`Ctrl+1`) | Page width fills the viewport and horizontal scrolling is no longer needed (the vertical scroll bar width and page margins are reserved, so no second bar pops in) |
 | `Fit window` (`Ctrl+0`) | One whole page fits the viewport height; the other pages are still below, scroll to see them |
 | `Actual size` (`Ctrl+Alt+0`) | Back to 100% (zoom=1, one page at 72 dpi, native pixels) |
+
+**Selecting and copying text**: press and drag with the left button over a page to select text — it snaps to
+characters, works across lines and across pages, and the cursor turns into an I-beam over text, with a
+translucent blue wash on the selection. `Ctrl+C` (or `Copy selected text` at the top of the context menu) puts
+the plain text on the clipboard: ends of lines and ends of pages become newlines, and since many PDFs position
+every word without a space glyph, a gap close to one character wide is turned into a space. Double-click
+selects a word, `Esc` or a plain click clears the selection. Scanned pages have no text layer and cannot be
+selected until you run `OCR…` once to add the invisible text layer.
+
+| Action | Effect |
+| --- | --- |
+| Press and drag with the left button | Character-accurate selection; dragging past the page keeps going across lines and pages |
+| Double-click | Selects one word (punctuation and whitespace are separators) |
+| `Ctrl+C` / context menu `Copy selected text (Ctrl+C)` | Plain text to the clipboard, the log reports "copied N character(s)" |
+| `Esc` / single click | Clears the selection (the blue wash goes with it) |
+
+**Acting on the selection directly**: while text is selected, the "sits on the text" items in the context menu
+switch to "…selection" wording and apply **immediately to the selection** — no second box drag. Box dragging
+still works: with nothing selected the same items behave exactly as before.
+
+| Menu item (with a selection) | What gets written |
+| --- | --- |
+| `Highlight selection` / `Underline` / `Strikeout` / `Squiggly selection` | One annotation per selected line, each hugging its own line instead of one big rectangle that also paints the leading between lines |
+| `Change this text… (use selection)` | The original text comes from the selection (no more guessing what is inside a rectangle); the new text is written back into the selection's bounding box, sized off the first line, and identical text elsewhere is untouched |
+| `Delete this text (use selection)` | Deletes that bounding box outright, with no input dialog |
+
+Cross-page selections only apply to the **first page** for change/delete, and the log says so
+(`Cross-page selection: changing / deleting text applies to page N only`). Output goes to
+`<name>_edited.pdf` and the preview switches to it when the write finishes.
+
+Two-column pages are handled by **column detection**: `charIndexAt` first groups the page's lines by their
+**left edge (x0)** — within 20 pt counts as one column, and a column with only one or two lines is treated as
+an indent or a table box — then the pointer is assigned to a column by its x, and while it stays inside the
+starting column the search only looks there. The reason: character order in a two-column PDF is "whole column,
+then the next", so both columns share the same y for the same row; nearest-by-y jumps into the other column,
+and since a selection is an index interval, crossing columns drags the whole column in (the entire page ends up
+highlighted). Splitting by line width does not work — section headings in two-column pages often span half the
+page and would glue the columns together. Both columns select normally; drag across the gutter to select both,
+at which point the lock is released.
 
 **Drag and drop**: dropping files from Explorer onto **anywhere in the main window** (preview, log,
 left panel) adds them to the pending list; dropping a single PDF also opens it in the preview.

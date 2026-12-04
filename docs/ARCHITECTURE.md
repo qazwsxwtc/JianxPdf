@@ -235,12 +235,55 @@ PageTransform + 逆变换        <- ctm / inv / mediabox / dispbox，全部换�
   字号先按框高 0.82 起，再按"实际字宽 / 框宽"折减，最低 4pt。
   代价写在 README 里：**底层旧文字仍在**，需要彻底抹除要等 redact 修好。
 
+   预览里的文字选中：位图上怎么"选字"
+
+```
+TextChar{ text, rect, line, size }   <- rect 显示空间 pt；line 同一行共享、随阅读顺序递增
+IPdfDocument::pageTextLayout(page)   <- MuPDF 走 fz_stext（PRESERVE_WHITESPACE|LIGATURES）
+PdfViewWidget                        <- 插入位 = 最近行 + 行内中点比较；选中 = [lo,hi) 字符区间
+PageItem(QLabel)                     <- 位图仍归 QLabel 画，选中的蓝块叠在 paintEvent 里
+```
+
+- **位图里没有可选对象**，所以选中只能在 UI 侧自己算：core 只多给一个"逐字版面"接口
+  （`TextChar.text/rect/line/size`），`PdfViewWidget` 负责三件事——把鼠标点换算成插入位、
+  把选中区间换算成矩形、拼出纯文本。扫描件没有文字层时这一页返回空表，界面上表现为"这页选不中"，
+  而不是报错（后端返回的仍是 `Status::success()`）。
+- **插入位分两步定**：先按行扫一遍取纵向距离最小的一行（点在行缝里也要落到合理的行上，
+  否则拖选会跳行），再在行内找第一个"中心在鼠标右边"的字；都不到就是行尾。选中用
+  `[lo, hi)` 的**字符下标区间**而不是坐标框，所以放大缩小只需要按新 zoom 重画，命中结果不变。
+- **换算不能直接乘 zoom**（踩过的坑）：`renderPage` 对超大页有长边上限，会整体降采样，
+  这时 label 里的位图比"pt × zoom"小、并且居中留白；蓝块如果按 `pt × zoom` 画，
+  高倍放大后会从文字上整体飘出去。`pageScale()` 按**位图实际尺寸 / 页 pt 尺寸**算比例、
+  按 `(label - pixmap)/2` 算偏移，命中与绘制共用它对。
+- **拼文本要补空格**：`FZ_STEXT_PRESERVE_WHITESPACE` 只保留内容流里真有的空格字形，
+  很多 PDF 是逐词定位；于是同一行里 `下一个字的 x0 - 上一个字的 x1` 超过 0.3 个字宽就补一个空格，
+  换行、换页落 `\n`，复制出来才是可读的句子。
+- **选中块画在 QLabel 子类里**：`PageItem::paintEvent` 先让 `QLabel` 画位图，再用 27% 的蓝
+  把同一行的矩形拼成一条画上去（逐字画小方块会出现一行细缝）。射线不用，矩形对齐到像素就行。
+- **两种"拖"要互斥**：进框选（`setSelectMode(true)`）或手绘模式先 `clearSelection()`，
+  免得页面上同时有可选中的蓝块和一个虚线框，用户分不清拖出来的是什么。
+- **多栏页面要先分栏再找行**（踩过两次的坑）：`chars` 的顺序是"整栏读完再下一栏"，
+  左右两栏同一高度的行 `y0/y1` 完全一样。只按纵向距离找"最近行"时，鼠标落在一栏的行缝里
+  就会跳到另一栏；而选中是 `[lo, hi)` 下标区间，跨栏以后整栏的字都进来了——表现就是
+  "在右栏拖，结果左栏整列变蓝"或者"整页被选中"。
+  `collectColumnBands()` 按**行首 x0** 分栏（20pt 内算同一栏；只有一两行的算缩进/表格框，
+  不算独立栏；页顶上方那些 `Userid: CPM` 隐藏行直接排除），`columnBandIndex()` 按横坐标
+  归栏。拖动时把锚点的栏号带进 `charIndexAt(..., hintIndex)`：只要鼠标还在起始栏里，
+  就只在这一栏里找行；鼠标拖过栏间空隙才放开限制（这时就是"连着选两栏"）。
+  分栏**不能按行的宽度**：双栏页里 `Certificate of Foreign Status…` 这种 section 标题
+  横跨半个页宽，按宽度分会把左右两栏并成一片，问题原样回来。
+- **选区直接落到批注 / 改字上**：`selectionBlocks()` 把 `[lo, hi)` 拆成"每行一块"
+  （跳过行首空白、同行 `united` 合并，坐标仍是显示空间 pt）。高亮/下划线/删除线/波浪线
+  按块各写一条 `AnnotSpec`（多行不会盖成一个涂满行距的大方块）；改字/删字取第一页那几行的
+  外接矩形，`prefill` 直接用 `selectedText()`，不再靠 `textInRect` 猜。跨页选区只处理第一页并写日志。
+
    预览里就地编辑的三条约定
 
 1. **按矩形，不按文字**。`replaceTextAt` / `addTextAt` 只认页号 + 矩形，不碰全篇搜索。
    早先的 `InlineReplaceText` 调的是 `replaceText(oldText, newText)`，同一句话出现多次会把别处一起改；
    `textInRect` 取出的文本又常带换行/断词，`searchTextInDoc` 未必命中——表现就是"框住了、点了确定、什么也没变"。
-   现在 `textInRect` 只用来给输入框当默认值。
+   现在 `textInRect` 只用来给输入框当默认值；预览里已经有选区时，原文直接取 `selectedText()`
+   （`applyInlineEdits(areas, prefill)` 的第二个参数），比猜矩形里的字准。
 
 2. **两种写法的区别只在 backdrop**。`replaceTextAt` 先铺白底再写字（`writeTextLayer(..., backdrop=true)`，
    白块只向下外扩 2pt，不切上一行降部），`addTextAt` 不铺底、不碰原文（`backdrop=false`）。

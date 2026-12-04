@@ -3,14 +3,21 @@
 
 #include <QRubberBand>
 
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QClipboard>
 #include <QContextMenuEvent>
 
 #include <QEvent>
 #include <QFontMetrics>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPlainTextEdit>
 #include <QPixmap>
 #include <QPalette>
 #include <QRect>
@@ -21,10 +28,12 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyle>
+#include <QTextEdit>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QtGlobal>
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include "jianxpdf/path_util.hpp"
@@ -55,6 +64,95 @@ const int kNavBarHeight = 30;
 const int kPageGap = 14;
 const int kPageMargin = 12;
 const int kPrefetchPx = 400;
+
+// 页面控件：QLabel 画的页面位图，这层再叠"选中的文字"。
+// 位图必须留在 QLabel 自己手里（setPixmap 的原有逻辑一概不动），
+// 选中层只是半透明的蓝块铺在上面，底下的字照样透得出来。
+class PageItem : public QLabel {
+public:
+    using QLabel::QLabel;
+
+    void setSelectionRects(const std::vector<QRect>& rects) {
+        if (rects_ == rects) return;
+        rects_ = rects;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        QLabel::paintEvent(event);
+        if (rects_.empty()) return;
+        QPainter painter(this);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(45, 122, 235, 70));
+        for (const QRect& rect : rects_) painter.drawRect(rect);
+    }
+
+private:
+    std::vector<QRect> rects_;
+};
+
+// 一页里横向能分开的"栏"。双栏 / 三栏 PDF 的字符顺序是"整栏读完再下一栏"，
+// 所以"鼠标在哪一栏"必须先定下来，否则行高一样的左右两栏会被算成同一行。
+// 栏是按"行首落在哪儿"认的：同一栏的行左边缘对齐，换一栏整体右移一截；
+// 这比"行的宽度"稳——双栏页里的 section 标题常横跨半个页宽，按宽度分会把两栏连成一片。
+struct ColumnBand {
+    double x0 = 0.0;  // 这一栏的行首 x
+};
+
+// 收集各行的行首 x（页顶上方那些 "Userid: CPM / Schema: …" 之类的隐藏行不算），
+// 再把挨得近的行首并成一栏。20pt 内算同一个缩进，超过一行字宽才算另一栏。
+void collectColumnBands(const std::vector<pw::TextChar>& chars, std::vector<ColumnBand>* out) {
+    if (out == nullptr) return;
+    out->clear();
+    std::vector<double> heads;
+    const int count = static_cast<int>(chars.size());
+    int i = 0;
+    while (i < count) {
+        const int line = chars[i].line;
+        int j = i;
+        double x0 = chars[i].rect.x0;
+        double x1 = chars[i].rect.x1;
+        double y1 = chars[i].rect.y1;
+        while (j < count && chars[j].line == line) {
+            x0 = std::min(x0, chars[j].rect.x0);
+            x1 = std::max(x1, chars[j].rect.x1);
+            y1 = std::max(y1, chars[j].rect.y1);
+            ++j;
+        }
+        if (y1 > 1.0 && x1 > x0) heads.push_back(x0);
+        i = j;
+    }
+    if (heads.empty()) return;
+    std::sort(heads.begin(), heads.end());
+    // 聚成栏：同一个左边缘 ±20pt 的行算一栏；只有一两行的"栏"多是表格框/缩进，不算独立栏
+    std::vector<ColumnBand> bands;
+    std::vector<int> counts;
+    for (double head : heads) {
+        if (!bands.empty() && head - bands.back().x0 <= 20.0) {
+            ++counts.back();
+        } else {
+            bands.push_back(ColumnBand{head});
+            counts.push_back(1);
+        }
+    }
+    for (std::size_t k = 0; k < bands.size(); ++k) {
+        if (counts[k] >= 3 || bands.size() == 1) out->push_back(bands[k]);
+    }
+    if (out->empty()) out->push_back(bands.front());
+}
+
+// 某个横坐标落在哪一栏：取"行首在它左边（留 6pt 余量）的最后一栏"，
+// 也就是它所在或紧挨着的那一栏；比所有栏都靠左时算第一栏。
+int columnBandIndex(const std::vector<ColumnBand>& bands, double x) {
+    int best = -1;
+    for (std::size_t k = 0; k < bands.size(); ++k) {
+        if (bands[k].x0 <= x + 6.0 && (best < 0 || bands[k].x0 > bands[best].x0)) {
+            best = static_cast<int>(k);
+        }
+    }
+    return best < 0 ? 0 : best;
+}
 }  // namespace
 
 PdfViewWidget::PdfViewWidget(std::shared_ptr<pw::IPdfBackend> backend, QWidget* parent)
@@ -116,6 +214,27 @@ PdfViewWidget::PdfViewWidget(std::shared_ptr<pw::IPdfBackend> backend, QWidget* 
     connect(prevShortcut, &QShortcut::activated, this, [this] { showPage(currentPage_ - 1); });
     auto* nextShortcut = new QShortcut(QKeySequence(Qt::Key_PageDown), this);
     connect(nextShortcut, &QShortcut::activated, this, [this] { showPage(currentPage_ + 1); });
+
+    // Ctrl+C：把选中的文字放进剪贴板。焦点在输入框 / 页码框里时不抢，
+    // 让那些控件走自己的复制逻辑（不然在页码框里按 Ctrl+C 会复制成预览里的字）。
+    auto* copyShortcut = new QShortcut(QKeySequence::Copy, this);
+    copyShortcut->setContext(Qt::WindowShortcut);
+    connect(copyShortcut, &QShortcut::activated, this, [this] {
+        QWidget* focus = QApplication::focusWidget();
+        if (qobject_cast<QLineEdit*>(focus) != nullptr ||
+            qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
+            qobject_cast<QTextEdit*>(focus) != nullptr ||
+            qobject_cast<QPlainTextEdit*>(focus) != nullptr) {
+            return;
+        }
+        copySelection();
+    });
+    // Esc 清掉选中：和大多数阅读器一致，不用去点空白处
+    auto* escShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    escShortcut->setContext(Qt::WindowShortcut);
+    connect(escShortcut, &QShortcut::activated, this, [this] {
+        if (hasSelection()) clearSelection();
+    });
 }
 
 void PdfViewWidget::createNavBar() {
@@ -295,6 +414,12 @@ bool PdfViewWidget::eventFilter(QObject* watched, QEvent* event) {
             if (handleInkEvent(label, event)) return true;
         }
     }
+    // 普通模式：按住左键拖动选字（框选 / 手绘是显式开关，优先于选字）
+    if (!selectMode_ && !inkMode_) {
+        if (auto* label = qobject_cast<QLabel*>(watched)) {
+            if (handleTextEvent(label, event)) return true;
+        }
+    }
     return QWidget::eventFilter(watched, event);
 }
 
@@ -304,6 +429,7 @@ void PdfViewWidget::setInkMode(bool on) {
         selectMode_ = false;
         dragging_ = false;
         if (rubber_ != nullptr) rubber_->hide();
+        clearSelection();  // 进手绘模式就别让上一段选中的蓝块还留着
     }
     inkDrawing_ = false;
     inkPoints_.clear();
@@ -374,6 +500,8 @@ void PdfViewWidget::setSelectMode(bool on) {
         if (lb != nullptr) lb->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
     }
     if (!on && rubber_ != nullptr) rubber_->hide();
+    // 进框选模式先清掉文字选中：两种"拖"同时在页面上会让人分不清拖出来的是框还是字
+    if (on) clearSelection();
     dragging_ = false;
 }
 
@@ -442,6 +570,457 @@ bool PdfViewWidget::handleSelectEvent(QLabel* label, QEvent* event) {
     return false;
 }
 
+// ---------------------------------------------------------------------------
+// 文字选中 / 复制
+//
+// 页面控件上显示的是位图，没有可选的文字对象，所以选中靠"逐字版面"自己算：
+// 后端给每个字的矩形（显示空间 pt），这里做两件事——把鼠标位置换算成插入位、
+// 把选中区间画成半透明蓝块。坐标一律 pt，缩放时只需重画，不用重新命中。
+// ---------------------------------------------------------------------------
+
+const std::vector<pw::TextChar>* PdfViewWidget::pageChars(int index) const {
+    if (!document_ || index < 0 || index >= pageCount_) return nullptr;
+    if (static_cast<int>(pageText_.size()) != pageCount_) pageText_.resize(pageCount_);
+    PageText& slot = pageText_[index];
+    if (!slot.loaded) {
+        // 读失败也标成已读：扫描件每页都会失败，不标的话每次移动都要再解析一遍
+        slot.loaded = true;
+        std::vector<pw::TextChar> chars;
+        if (document_->pageTextLayout(index, &chars).ok()) slot.chars = std::move(chars);
+    }
+    return &slot.chars;
+}
+
+void PdfViewWidget::pageScale(int page, double* sx, double* sy, QPointF* offset) const {
+    const double fallback = zoom_ > 1e-6 ? zoom_ : 1.0;
+    *sx = fallback;
+    *sy = fallback;
+    offset->setX(0.0);
+    offset->setY(0.0);
+    QLabel* label = pageLabelAt(page + 1);
+    if (label == nullptr) return;
+    // renderPage 对超大页会降采样：这时 label 里的位图比"pt × zoom"小，并且居中留白，
+    // 选中块必须按位图实际尺寸和位置换算，否则高倍放大后高亮会从文字上飘出去
+    const QPixmap pm = label->pixmap(Qt::ReturnByValue);
+    if (pm.isNull()) return;
+    const double wpt = (page >= 0 && page < static_cast<int>(pageWpt_.size())) ? pageWpt_[page] : 0.0;
+    const double hpt = (page >= 0 && page < static_cast<int>(pageHpt_.size())) ? pageHpt_[page] : 0.0;
+    if (wpt <= 0.0 || hpt <= 0.0) return;
+    *sx = static_cast<double>(pm.width()) / wpt;
+    *sy = static_cast<double>(pm.height()) / hpt;
+    offset->setX((label->width() - pm.width()) / 2.0);
+    offset->setY((label->height() - pm.height()) / 2.0);
+}
+
+QRect PdfViewWidget::labelRectOfPt(int page, const pw::RectD& rect) const {
+    double sx = 1.0;
+    double sy = 1.0;
+    QPointF offset;
+    pageScale(page, &sx, &sy, &offset);
+    const QRectF px(offset.x() + rect.x0 * sx, offset.y() + rect.y0 * sy, (rect.x1 - rect.x0) * sx,
+                    (rect.y1 - rect.y0) * sy);
+    return px.toAlignedRect();
+}
+
+QPointF PdfViewWidget::pagePtOfLabel(int page, const QPointF& pos) const {
+    double sx = 1.0;
+    double sy = 1.0;
+    QPointF offset;
+    pageScale(page, &sx, &sy, &offset);
+    if (sx < 1e-9) sx = 1.0;
+    if (sy < 1e-9) sy = 1.0;
+    return QPointF((pos.x() - offset.x()) / sx, (pos.y() - offset.y()) / sy);
+}
+
+int PdfViewWidget::charIndexAt(const std::vector<pw::TextChar>& chars, const QPointF& pt,
+                               int hintIndex) const {
+    if (chars.empty()) return 0;
+    const int count = static_cast<int>(chars.size());
+    std::vector<ColumnBand> bands;
+    collectColumnBands(chars, &bands);
+    // 先定"在哪一栏找"：拖动的锚点在哪一栏、鼠标也还在这一栏里，就锁在这一栏；
+    // 刚按下（没有锚点）时锁在鼠标所在的那一栏。双栏页两栏之间只有十几 pt 的缝，
+    // 只按纵向找"最近的行"会跳到另一栏，而选区是字符下标区间，跨栏就会整栏一起圈进来。
+    int locked = -1;
+    if (hintIndex >= 0 && hintIndex < count) {
+        const int hintBand = columnBandIndex(bands, chars[hintIndex].rect.x0);
+        const int pointBand = columnBandIndex(bands, pt.x());
+        if (hintBand == pointBand) locked = hintBand;
+    } else {
+        locked = columnBandIndex(bands, pt.x());
+    }
+
+    // 行优先：纵向落在同一条"行带"里（差半个字高以内算同一档）再比横向距离，
+    // 横向打平就偏向更靠右的那一栏——这样点在栏间空隙里也能落到更近的那一栏。
+    int bestBegin = -1;
+    int bestEnd = -1;
+    double bestBucket = 0.0;
+    double bestDx = 0.0;
+    double bestX0 = 0.0;
+    int i = 0;
+    while (i < count) {
+        const int line = chars[i].line;
+        int j = i;
+        double y0 = chars[i].rect.y0;
+        double y1 = chars[i].rect.y1;
+        double x0 = chars[i].rect.x0;
+        double x1 = chars[i].rect.x1;
+        while (j < count && chars[j].line == line) {
+            y0 = std::min(y0, chars[j].rect.y0);
+            y1 = std::max(y1, chars[j].rect.y1);
+            x0 = std::min(x0, chars[j].rect.x0);
+            x1 = std::max(x1, chars[j].rect.x1);
+            ++j;
+        }
+        const bool inBand = locked < 0 || columnBandIndex(bands, x0) == locked;
+        if (inBand) {
+            const double dy = pt.y() < y0 ? (y0 - pt.y()) : (pt.y() > y1 ? (pt.y() - y1) : 0.0);
+            const double dx = pt.x() < x0 ? (x0 - pt.x()) : (pt.x() > x1 ? (pt.x() - x1) : 0.0);
+            const double lineH = std::max(1.0, y1 - y0);
+            const double bucket = std::floor(dy / (0.8 * lineH));
+            const bool better =
+                bestBegin < 0 || bucket < bestBucket - 1e-9 ||
+                (bucket <= bestBucket + 1e-9 &&
+                 (dx < bestDx - 1e-6 || (qAbs(dx - bestDx) <= 1e-6 && x0 > bestX0)));
+            if (better) {
+                bestBucket = bucket;
+                bestDx = dx;
+                bestX0 = x0;
+                bestBegin = i;
+                bestEnd = j;
+            }
+        }
+        i = j;
+    }
+    if (bestBegin < 0) {
+        bestBegin = 0;
+        bestEnd = count;
+    }
+    // 行内：第一个"中心在鼠标右边"的字就是插入位；都不到就是行尾
+    for (int k = bestBegin; k < bestEnd; ++k) {
+        if (pt.x() < (chars[k].rect.x0 + chars[k].rect.x1) * 0.5) return k;
+    }
+    return bestEnd;
+}
+
+bool PdfViewWidget::hitTestText(const std::vector<pw::TextChar>& chars, const QPointF& pt) const {
+    for (const pw::TextChar& c : chars) {
+        // 上下放宽三成字高、左右放宽一个多 pt：光标不要在字缝里来回跳成箭头
+        const double padY = (c.rect.y1 - c.rect.y0) * 0.35;
+        if (pt.y() >= c.rect.y0 - padY && pt.y() <= c.rect.y1 + padY && pt.x() >= c.rect.x0 - 1.5 &&
+            pt.x() <= c.rect.x1 + 1.5) {
+            return true;
+        }
+    }
+    return false;
+}
+
+PdfViewWidget::CaretPos PdfViewWidget::caretAt(const QPoint& globalPos) const {
+    CaretPos pos;
+    if (canvas_ == nullptr || pageLabels_.empty()) return pos;
+
+    // 页的上下位置按数据算（刚打开文档时 QLabel::geometry() 还是 0，和别处同一套算法）
+    const QPoint inCanvas = canvas_->mapFromGlobal(globalPos);
+    int top = kPageMargin;
+    int target = -1;
+    for (int i = 0; i < static_cast<int>(pageLabels_.size()); ++i) {
+        const int height = qMax(1, int(pageHpt_[i] * zoom_ + 0.5));
+        // 页缝算作上一页的尾巴：往下拖过缝时不会突然跳到下一页的开头
+        if (inCanvas.y() < top + height + kPageGap / 2) {
+            target = i;
+            break;
+        }
+        top += height + kPageGap;
+    }
+    if (target < 0) {  // 拖到最后一页下面
+        target = static_cast<int>(pageLabels_.size()) - 1;
+    }
+
+    const std::vector<pw::TextChar>* chars = pageChars(target);
+    pos.page = target;
+    if (chars == nullptr || chars->empty()) {
+        pos.index = 0;
+        return pos;
+    }
+    QLabel* label = pageLabels_[static_cast<std::size_t>(target)];
+    // 直接用控件自己的坐标映射：页在画布上居中，横向偏移不必自己算
+    const QPointF local(label->mapFromGlobal(globalPos));
+    // 拖动中：把锚点带进去，鼠标还在同一栏里就只在这一栏里找插入位（双栏页不串栏）
+    const int hint = (textDrag_ && selAnchor_.page == target) ? selAnchor_.index : -1;
+    pos.index = charIndexAt(*chars, pagePtOfLabel(target, local), hint);
+    return pos;
+}
+
+void PdfViewWidget::orderedSelection(CaretPos* from, CaretPos* to) const {
+    CaretPos a = selAnchor_;
+    CaretPos b = selFocus_;
+    if (b.page < a.page || (b.page == a.page && b.index < a.index)) std::swap(a, b);
+    *from = a;
+    *to = b;
+}
+
+bool PdfViewWidget::hasTextRange() const {
+    CaretPos from;
+    CaretPos to;
+    orderedSelection(&from, &to);
+    if (from.page < 0) return false;
+    return from.page != to.page || to.index > from.index;
+}
+
+bool PdfViewWidget::hasSelection() const { return selActive_ && hasTextRange(); }
+
+QString PdfViewWidget::selectedText() const {
+    if (!selActive_) return QString();
+    CaretPos from;
+    CaretPos to;
+    orderedSelection(&from, &to);
+    if (from.page < 0) return QString();
+
+    QString out;
+    int prevPage = -1;
+    int prevLine = -1;
+    double prevX1 = 0.0;
+    double prevSize = 0.0;
+    for (int page = from.page; page <= to.page; ++page) {
+        const std::vector<pw::TextChar>* chars = pageChars(page);
+        if (chars == nullptr || chars->empty()) continue;
+        const int count = static_cast<int>(chars->size());
+        const int lo = (page == from.page) ? qBound(0, from.index, count) : 0;
+        const int hi = (page == to.page) ? qBound(0, to.index, count) : count;
+        for (int k = lo; k < hi; ++k) {
+            const pw::TextChar& c = (*chars)[k];
+            if (!out.isEmpty()) {
+                if (page != prevPage || c.line != prevLine) {
+                    out += QLatin1Char('\n');  // 换行 / 换页都落成 \n
+                } else {
+                    // 很多 PDF 是逐词定位、根本没写空格字形：两个词之间空出接近一个字宽，
+                    // 就补一个空格，否则复制出来会是 "HelloWorld"
+                    if (c.rect.x0 - prevX1 > qMax(0.3 * prevSize, 0.6)) out += QLatin1Char(' ');
+                }
+            }
+            out += QString::fromStdString(c.text);
+            prevPage = page;
+            prevLine = c.line;
+            prevX1 = c.rect.x1;
+            prevSize = c.size;
+        }
+    }
+    return out;
+}
+
+int PdfViewWidget::copySelection() {
+    const QString text = selectedText();
+    if (text.isEmpty()) return 0;
+    QGuiApplication::clipboard()->setText(text);
+    emit selectionCopied(text);
+    return static_cast<int>(text.size());
+}
+
+QRect PdfViewWidget::firstCharRect(int page1) const {
+    const int page = page1 - 1;
+    const std::vector<pw::TextChar>* chars = pageChars(page);
+    if (chars == nullptr || chars->empty()) return QRect();
+    return labelRectOfPt(page, chars->front().rect);
+}
+
+QVector<PdfViewWidget::SelectionBlock> PdfViewWidget::selectionBlocks() const {
+    QVector<SelectionBlock> blocks;
+    if (!selActive_ || !hasTextRange()) return blocks;
+    CaretPos from;
+    CaretPos to;
+    orderedSelection(&from, &to);
+    if (from.page < 0) return blocks;
+
+    for (int page = from.page; page <= to.page; ++page) {
+        const std::vector<pw::TextChar>* chars = pageChars(page);
+        if (chars == nullptr || chars->empty()) continue;
+        const int count = static_cast<int>(chars->size());
+        const int lo = (page == from.page) ? qBound(0, from.index, count) : 0;
+        const int hi = (page == to.page) ? qBound(0, to.index, count) : count;
+
+        int line = -1;
+        bool open = false;
+        QRectF acc;
+        for (int k = lo; k < hi; ++k) {
+            const pw::TextChar& c = (*chars)[k];
+            const QRectF r(c.rect.x0, c.rect.y0, c.rect.x1 - c.rect.x0, c.rect.y1 - c.rect.y0);
+            if (r.width() <= 0.0 || r.height() <= 0.0) continue;
+            const bool blank = QString::fromStdString(c.text).trimmed().isEmpty();
+            if (open && line == c.line) {
+                acc = acc.united(r);  // 同一行：接着并（行尾的空格也就不单独成块）
+                continue;
+            }
+            // 换行了（或这一行还没开始）：先把上一行封块
+            if (open) blocks.push_back(SelectionBlock{page + 1, acc});
+            open = false;
+            line = c.line;
+            // 行首多拖出来的空格/制表：跳过，不然高亮会从行首空出一段
+            if (blank) continue;
+            acc = r;
+            open = true;
+        }
+        if (open) blocks.push_back(SelectionBlock{page + 1, acc});
+    }
+    return blocks;
+}
+
+// 页面重载 / 换文档时也会走这里：状态和蓝块一起清干净
+void PdfViewWidget::clearSelection() {
+    selActive_ = false;
+    textDrag_ = false;
+    selAnchor_ = CaretPos();
+    selFocus_ = CaretPos();
+    updateSelectionOverlays();
+}
+
+void PdfViewWidget::updateSelectionOverlays() {
+    CaretPos from;
+    CaretPos to;
+    from.page = -1;
+    if (selActive_ && hasTextRange()) orderedSelection(&from, &to);
+
+    for (int page = 0; page < static_cast<int>(pageLabels_.size()); ++page) {
+        auto* item = static_cast<PageItem*>(pageLabels_[page]);
+        std::vector<QRect> rects;
+        // 没渲染出来的页（位图被释放）不画选中块：画在空白页上只会让人以为选错了地方
+        if (from.page >= 0 && page >= from.page && page <= to.page &&
+            !pageLabels_[page]->pixmap(Qt::ReturnByValue).isNull()) {
+            const std::vector<pw::TextChar>* chars = pageChars(page);
+            if (chars != nullptr && !chars->empty()) {
+                const int count = static_cast<int>(chars->size());
+                const int lo = (page == from.page) ? qBound(0, from.index, count) : 0;
+                const int hi = (page == to.page) ? qBound(0, to.index, count) : count;
+                int lastLine = -1;
+                QRect acc;
+                for (int k = lo; k < hi; ++k) {
+                    const pw::TextChar& c = (*chars)[k];
+                    QRect px = labelRectOfPt(page, c.rect);
+                    if (px.width() < 1) px.setWidth(1);
+                    if (px.height() < 1) px.setHeight(1);
+                    // 同一行上相邻的字拼成一条，别画成一排小方块（字之间本来就紧挨着）
+                    if (lastLine == c.line && !acc.isNull() &&
+                        qAbs(acc.top() - px.top()) <= qMax(1, px.height() / 3)) {
+                        acc = acc.united(px);
+                    } else {
+                        if (lastLine >= 0) rects.push_back(acc);
+                        acc = px;
+                        lastLine = c.line;
+                    }
+                }
+                if (lastLine >= 0) rects.push_back(acc);
+            }
+        }
+        item->setSelectionRects(rects);
+    }
+}
+
+void PdfViewWidget::selectWordAt(const CaretPos& pos) {
+    if (pos.page < 0) return;
+    const std::vector<pw::TextChar>* chars = pageChars(pos.page);
+    if (chars == nullptr || chars->empty()) return;
+    const int count = static_cast<int>(chars->size());
+    const int idx = qBound(0, pos.index, count - 1);
+    const auto isWordChar = [](const pw::TextChar& c) {
+        const QString text = QString::fromStdString(c.text);
+        if (text.trimmed().isEmpty()) return false;
+        const QChar ch = text.at(0);
+        return !ch.isPunct() && !ch.isSpace();  // 标点和空白把词切开
+    };
+    if (!isWordChar((*chars)[idx])) {
+        clearSelection();
+        return;
+    }
+    const int line = (*chars)[idx].line;
+    int lo = idx;
+    int hi = idx + 1;
+    while (lo > 0 && (*chars)[lo - 1].line == line && isWordChar((*chars)[lo - 1])) --lo;
+    while (hi < count && (*chars)[hi].line == line && isWordChar((*chars)[hi])) ++hi;
+    selAnchor_.page = pos.page;
+    selAnchor_.index = lo;
+    selFocus_.page = pos.page;
+    selFocus_.index = hi;
+    selActive_ = true;
+    textDrag_ = false;
+    updateSelectionOverlays();
+}
+
+bool PdfViewWidget::handleTextEvent(QLabel* label, QEvent* event) {
+    int index = -1;
+    for (std::size_t i = 0; i < pageLabels_.size(); ++i) {
+        if (pageLabels_[i] == label) {
+            index = static_cast<int>(i);
+            break;
+        }
+    }
+    if (index < 0) return false;
+
+    switch (event->type()) {
+        case QEvent::MouseButtonPress: {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() != Qt::LeftButton) return false;
+            const std::vector<pw::TextChar>* chars = pageChars(index);
+            if (chars == nullptr || chars->empty()) return false;  // 扫描件：这页选不中字
+            // 按下先记锚点，松手时再看拖动过没有——原地单击等于"取消旧选中"
+            const CaretPos pos = caretAt(me->globalPosition().toPoint());
+            selAnchor_ = pos;
+            selFocus_ = pos;
+            selActive_ = false;
+            textDrag_ = true;
+            updateSelectionOverlays();
+            return true;
+        }
+        case QEvent::MouseButtonDblClick: {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() != Qt::LeftButton) return false;
+            selectWordAt(caretAt(me->globalPosition().toPoint()));
+            return true;
+        }
+        case QEvent::MouseMove: {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (textDrag_ && (me->buttons() & Qt::LeftButton) != 0) {
+                const CaretPos pos = caretAt(me->globalPosition().toPoint());
+                if (!(pos == selFocus_)) {
+                    selFocus_ = pos;
+                    selActive_ = hasTextRange();
+                    updateSelectionOverlays();
+                }
+                return true;
+            }
+            // 悬停：压到文字上就给 I 形光标（和系统里所有能选字的地方一致）
+            if (textDrag_) {
+                // 松手事件丢了（拖到窗口外再松开）也不能一直当"在拖"，否则光标再也回不来
+                textDrag_ = false;
+                selActive_ = hasTextRange();
+                updateSelectionOverlays();
+            }
+            const std::vector<pw::TextChar>* chars = pageChars(index);
+            const bool overText =
+                chars != nullptr && !chars->empty() &&
+                hitTestText(*chars, pagePtOfLabel(index, QPointF(me->position())));
+            label->setCursor(overText ? Qt::IBeamCursor : Qt::ArrowCursor);
+            return false;
+        }
+        case QEvent::MouseButtonRelease: {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() != Qt::LeftButton || !textDrag_) return false;
+            textDrag_ = false;
+            selActive_ = hasTextRange();
+            if (!selActive_) {
+                selAnchor_ = CaretPos();
+                selFocus_ = CaretPos();
+            }
+            updateSelectionOverlays();
+            return true;
+        }
+        case QEvent::Leave:
+            if (!textDrag_) label->setCursor(Qt::ArrowCursor);
+            return false;
+        default:
+            break;
+    }
+    return false;
+}
+
 void PdfViewWidget::showHint(const QString& text) {
     hint_->setText(text);
     hint_->show();
@@ -496,6 +1075,12 @@ void PdfViewWidget::clearPages() {
     // 页 label 是橡皮筋的父对象：重建页面时橡皮筋跟着没了，指针一起清掉
     rubber_.clear();
     dragging_ = false;
+    // 换文档 / 重载派生件：逐字版面和选中都失效了（版面里存的是旧文档的字）
+    pageText_.clear();
+    selActive_ = false;
+    textDrag_ = false;
+    selAnchor_ = CaretPos();
+    selFocus_ = CaretPos();
     for (QLabel* label : pageLabels_) {
         canvasLayout_->removeWidget(label);
         label->deleteLater();
@@ -525,12 +1110,14 @@ void PdfViewWidget::buildPages() {
     }
 
     for (int i = 0; i < pageCount_; ++i) {
-        auto* label = new QLabel(canvas_);
+        auto* label = new PageItem(canvas_);
         label->setObjectName(QStringLiteral("pageItem"));
         label->setAlignment(Qt::AlignCenter);
         label->setAutoFillBackground(true);
         label->setBackgroundRole(QPalette::Base);
         label->setTextInteractionFlags(Qt::NoTextInteraction);
+        // 悬停要按位置换光标（文字上给 I 形），不装鼠标跟踪就收不到不带按键的移动
+        label->setMouseTracking(true);
         // 还没渲染时只显示页码，用户能看出这是第几页、也知道正在往下滚
         label->setText(TR("第 %1 页").arg(i + 1));
         label->setStyleSheet(QStringLiteral("QLabel { background: #ffffff; color: #999999; }"));
@@ -544,6 +1131,7 @@ void PdfViewWidget::buildPages() {
 
     applyZoomToPages();
     updateVisiblePages();
+    updateSelectionOverlays();
 }
 
 void PdfViewWidget::applyZoomToPages() {
@@ -566,6 +1154,8 @@ void PdfViewWidget::applyZoomToPages() {
     canvasLayout_->activate();
     canvas_->setMinimumSize(contentWidth, contentHeight);
     canvas_->resize(contentWidth, contentHeight);
+    // 位图全被清掉了：选中块按新尺寸重算（还没渲染的页本来也不画）
+    updateSelectionOverlays();
 }
 
 void PdfViewWidget::updateVisiblePages() {
@@ -594,6 +1184,8 @@ void PdfViewWidget::updateVisiblePages() {
         }
         top += height + kPageGap;
     }
+    // 这一轮把新页渲染出来了（或把远处的页放了）：选中块跟着位图重新贴一遍
+    updateSelectionOverlays();
 }
 
 void PdfViewWidget::renderPageAt(int index) {

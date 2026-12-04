@@ -2,7 +2,10 @@
 
 #include <QDialog>
 #include <QMainWindow>
+#include <QPair>
 #include <QPointer>
+#include <QRectF>
+#include <QVector>
 #include <memory>
 #include <vector>
 
@@ -110,6 +113,11 @@ private slots:
     void showPreviewMenu(int page, const QPoint& globalPos);
     void startInlineEdit(int action);
     void applyInlineEdit(int page, const QRectF& rect);
+    // 预览里已经选中了文字时走这条：动作直接落在选中的行块上，不再要求拖框
+    void applyInlineEditSelection(int action);
+    // 一次写多个区域（多行高亮就是每行一条批注）；prefill 是选中文字的纯文本，
+    // 改字时当输入框默认值（没有选区时才回退到 textInRect 取原文）
+    void applyInlineEdits(const QVector<QPair<int, QRectF>>& areas, const QString& prefill);
 
 protected:
     // 从资源管理器把文件拖到窗口任意位置都能入列
