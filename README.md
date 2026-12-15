@@ -411,7 +411,7 @@ main-window-layout-duo / main-window-layout-quad` **四十二张图**可以直�
 | 视图(&V) | **两级子菜单**：`文件列表 ▸`（显示文件列表 / 隐藏文件列表 ‖ 靠左 / 靠右）+ `日志窗口 ▸`（显示 / 隐藏）+ `书签目录 ▸`（显示书签目录 / 隐藏书签目录）+ `缩放 ▸`（放大一档 / 缩小一档 ‖ 适应宽度 / 适应窗口 / 实际大小 100%）+ `页面布局 ▸`（单页 / 双页 / 四页） | 文件面板显隐与停靠位置（也可直接把面板拖成浮动窗口）；日志窗口显隐；书签面板显隐；缩放与适应；预览一屏显示几页怎么摆（与底部导航条上的版式按钮是同一组动作） |
 | 帮助(&H) | 能力报告 | 弹出后端 / LibreOffice / OCR 诊断（LibreOffice 版本取自缓存，还没转换过就写"未检测"） |
 | 帮助(&H) | LibreOffice 下载… | 从 LibreOffice 官网查最新稳定版，下载 Windows x64 安装包（MSI）到「下载」目录；完成后询问是否立即安装 |
-| 帮助(&H) | 关于 简牍Pdf… | 简介 + 版本号（取自 `project(JianxPdf VERSION …)`，现为 1.0.0）+ 联系人 / 邮箱（邮箱可点，走默认邮件客户端） |
+| 帮助(&H) | 关于 简牍Pdf… | 简介 + 版本号（取自 `project(JianxPdf VERSION …)`，现为 1.1.0）+ 联系人 / 邮箱（邮箱可点，走默认邮件客户端） |
 
 **PDF 工具菜单项**
 
@@ -785,7 +785,7 @@ pwsh -File packaging\build-installer.ps1
 - 静默装到指定目录（自测用）：
 
   ```powershell
-  .\dist\JianxPdf-1.0.0-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
+  .\dist\JianxPdf-1.1.0-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NOICONS /DIR="D:\tmp\pdt"
   ```
 
 ### PDF 关联：右键「打开方式」里出现 简牍Pdf
