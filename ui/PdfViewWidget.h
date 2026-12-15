@@ -12,6 +12,7 @@
 
 #include "jianxpdf/pdf_backend.hpp"
 
+class QAction;
 class QLabel;
 class QMouseEvent;
 class QResizeEvent;
@@ -19,15 +20,18 @@ class QRubberBand;
 class QScrollArea;
 class QSpinBox;
 class QToolButton;
-class QVBoxLayout;
 
 // PDF 预览控件：只依赖 core 的 IPdfBackend 接口，不直接碰 MuPDF。
 // 换成 web 壳时，这一整块被前端 canvas 替代，core 侧不需要任何改动。
 //
-// 连续滚动：画布把**所有页竖着排成一条**（页与页之间留 14px 缝），拖着滚动条/滚轮就能
+// 连续滚动：画布按**版式**把页排成一屏一屏（页与页之间留 14px 缝），拖着滚动条/滚轮就能
 // 一直往下滚到最后一页；只有落在视口附近（±400px）的页才真正渲染成位图，
 // 其它页先按页面尺寸占位并标出页码，滚过去再补渲染，所以 80 页的文档也不会一次吃掉几百 MB。
 // 当前页按"视口顶部落在哪一页"自动更新，页码框和页面都跟着走。
+//
+// 版式（LayoutMode）：单页 = 一屏 1 页（竖排，就是原来的连续滚动）；双页 = 一屏 2 页并排；
+// 四页 = 一屏 2×2 四页。屏与屏之间竖着摞，滚动是连续的；切换版式时自动把"当前这一屏"
+// 缩放到正好装进视口（和"适应窗口"同一套算法），所以三种版式一眼能看出区别。
 //
 // 缩放：以视口中心或鼠标位置为锚点，放大不会跳到角落。
 // 导航：上一页 / 下一页 / 放大 / 缩小 / [页码] / 总页数 / 百分比 做在一条 `pageNav` 里，
@@ -37,6 +41,12 @@ class PdfViewWidget : public QWidget {
 
 public:
     explicit PdfViewWidget(std::shared_ptr<pw::IPdfBackend> backend, QWidget* parent = nullptr);
+
+    // ---- 页面版式：单页 / 双页 / 四页（一屏显示几页、怎么摆）----
+    enum class LayoutMode { Single = 1, Duo = 2, Quad = 4 };
+    // 切版式：重排页面并把当前这一屏缩放到正好装进视口；没打开文档时只记状态
+    void setLayoutMode(LayoutMode mode);
+    LayoutMode layoutMode() const { return layoutMode_; }
 
     bool openDocument(const QString& path, QString* error);
     void closeDocument();
@@ -114,6 +124,8 @@ public:
 signals:
     void pageChanged(int page, int total);
     void zoomChanged(double zoom);
+    // 版式换了（参数是"一屏几页"：1 / 2 / 4），主窗口拿它同步菜单勾选
+    void layoutModeChanged(int pagesPerScreen);
     // 框选完成（page 为 1 基页号，rect 为显示空间 pt）
     void rectSelected(int page, QRectF rect);
     // 手绘完成（page 1 基；points 是显示空间 pt 的折线）
@@ -128,15 +140,17 @@ signals:
 protected:
     // Ctrl + 滚轮缩放：滚轮事件落在 QScrollArea 的 viewport 上，只能靠事件过滤器拦
     bool eventFilter(QObject* watched, QEvent* event) override;
+    // 预览区尺寸变了（拖窗口 / 收展侧栏）：画布要跟着铺满视口，页的位置得重排一次
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     // 重排所有页（按当前 zoom 算像素尺寸）并刷新可见页
     void render();
+    // 只重算页几何 / 画布尺寸，不清位图（窗口尺寸变化时用，避免重排把已渲染的页丢掉）
+    void relayoutPages();
     void showHint(const QString& text);
     // 以 viewportPos（视口坐标）为锚点缩放：缩放前后该点对应的页面位置不动
     void zoomAt(double zoom, const QPoint& viewportPos);
-    // 当前页尺寸（pt）；zoom=1 时 1pt 渲染成 1px，所以缩放比例可直接用它算
-    bool pageSizePt(double* widthPt, double* heightPt) const;
     // 底部那条导航横条：建一次，之后只更新页码/缩放文字
     void createNavBar();
     void updateNavBar();
@@ -144,10 +158,28 @@ private:
     // --- 连续滚动相关 ---
     void buildPages();            // 打开文档后按页数建占位 label
     void clearPages();            // 关文档时清掉
-    void applyZoomToPages();      // 按当前 zoom 给每页设尺寸并清掉旧位图
+    void applyZoomToPages();      // 按当前 zoom + 版式给每页定几何并清掉旧位图
     void updateVisiblePages();    // 只渲染视口附近那几页，远处页释放位图
     void renderPageAt(int index); // 真正渲染第 index 页
     void syncCurrentPage();       // 视口顶部落在哪页就是当前页
+
+    // --- 版式几何（单页 / 双页 / 四页共用一套"屏"模型）---
+    // 一屏几页：1 = 单页竖排，2 = 双页并排，4 = 2×2
+    int pagesPerScreen() const;
+    // 屏与屏之间的竖向间距：四页一屏更大，2×2 一组才看得出来
+    int screenGap() const;
+    int pagePxW(int index) const;  // 页在当前 zoom 下的像素宽/高
+    int pagePxH(int index) const;
+    // 按当前版式算每屏的顶/左偏移、屏尺寸和画布总尺寸（applyZoomToPages 里调）
+    void layoutScreens();
+    // 把当前这一屏缩放到正好装进视口（切换版式 / 打开文档时用）
+    void fitCurrentScreen();
+    // 页 index 在画布坐标里的矩形（数据算，不读 geometry：布局没跑完时 geometry 全是 0）
+    QRect pageRectInCanvas(int index) const;
+    // 画布坐标里的一个点落在哪一页（0 基；行内取"还没越过它的最右一页"，缝里取最近的）
+    int pageIndexAtCanvasPos(const QPoint& pos) const;
+    // 导航条上的版式按钮：文字 = 当前版式，点开是单页/双页/四页三选一
+    void updateLayoutButton();
     // 在某个页面 label 上处理框选的按下 / 拖动 / 松手，返回 true 表示已消费事件
     bool handleSelectEvent(QLabel* label, QEvent* event);
     // 手绘：同一条鼠标轨迹采样成折线
@@ -197,12 +229,24 @@ private:
     QString path_;
     QScrollArea* scroll_ = nullptr;
     QWidget* canvas_ = nullptr;
-    QVBoxLayout* canvasLayout_ = nullptr;
     QLabel* hint_ = nullptr;
     std::vector<QLabel*> pageLabels_;
     std::vector<bool> pageRendered_;
     std::vector<double> pageWpt_;
     std::vector<double> pageHpt_;
+
+    // --- 版式状态 ---
+    LayoutMode layoutMode_ = LayoutMode::Single;
+    // 每屏在画布里的位置（layoutScreens 算出来，页矩形 O(1) 查表）
+    std::vector<int> screenTop_;   // 屏顶 y（画布坐标，含上边距）
+    std::vector<int> screenLeft_;  // 屏左 x（屏在画布里水平居中后）
+    std::vector<int> screenW_;     // 屏宽 / 屏高（不含页边距）
+    std::vector<int> screenH_;
+    int canvasW_ = 0;              // 画布总尺寸（含四周 12px 页边距）
+    int canvasH_ = 0;
+    // showPage 跳到哪一页就记哪一页：多页版式下视口顶部可能是同屏的另一页，
+    // 用户跳过来的那一页要一直显示成"当前页"，直到滚出这一屏为止
+    int pageLock_ = -1;            // 1 基，-1 = 没有锁定
     QWidget* navBar_ = nullptr;
     // 组与组之间的竖线：收起时跟着一起藏，别留半截线在那儿
     std::vector<QWidget*> navSeparators_;
@@ -214,6 +258,9 @@ private:
     QSpinBox* pageSpin_ = nullptr;
     QLabel* pageTotal_ = nullptr;
     QLabel* zoomText_ = nullptr;
+    // 版式切换按钮（单页/双页/四页三选一的下拉）
+    QToolButton* layoutBtn_ = nullptr;
+    QVector<QAction*> layoutActs_;
     bool navCollapsed_ = false;
     double zoom_ = 1.5;
     int pageCount_ = 0;

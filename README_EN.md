@@ -318,7 +318,7 @@ runs one password-protected conversion job):
 .\build\mupdf\bin\jianxpdf_ui_smoke.exe ".\build\mupdf\out-test\enc_888888.pdf" 888888 ".\build\mupdf\out-test\smoke_pw.docx"
 ```
 
-All output `[ OK ]` and exit code 0 means it passed (**198 assertions + 27 screenshots**). With the
+All output `[ OK ]` and exit code 0 means it passed (**436 assertions + 42 screenshots**). With the
 password sample there are 3 extra job assertions, and the 2 "valid range" checks are replaced by 1
 "an encrypted file whose page count cannot be read must be rejected". Coverage:
 
@@ -330,14 +330,15 @@ password sample there are 3 extra job assertions, and the 2 "valid range" checks
   Edit text & images / Annotations / Add hyperlink / Find & replace / Forms) are in the menus, and
   the PDF Tools menu no longer has "Document tools…"; the View menu is two-level: `File list`
   (show / hide ‖ left / right), `Log window` (show / hide), `Bookmarks` (show / hide), `Zoom`
-  (zoom in / zoom out ‖ fit width / fit window / actual size)
+  (zoom in / zoom out ‖ fit width / fit window / actual size), `Page layout`
+  (single / two-page spread / four pages — one `QActionGroup`, mutually exclusive with exactly one checked)
 - **Bottom navigation row**: `pageNav`'s parent is `statusBar()` (the same container as the `0%`
   progress bar), their centre lines are within 14 px and both hug the bottom of the window; it
-  holds 4 buttons + the page box + the fold button; the page box range is 1..pageCount,
+  holds 4 page/zoom buttons + the page box + the percentage + the layout button + the fold button; the page box range is 1..pageCount,
   `setValue` to the last page really changes `currentPage`, and setting 1 jumps back to the first
   page; after opening a document "Next page" and "Zoom in" are really enabled (not greyed out)
-- **Fold button**: `navFoldButton` sits at the far right; one click makes the 4 buttons + page box +
-  percentage all `!isVisible()`, another click brings them back
+- **Fold button**: `navFoldButton` sits at the far right; one click makes the 4 page/zoom buttons + page
+  box + percentage + layout button all `!isVisible()` (the separator lines go with them), another click brings them back
 - **File list show/hide**: "Hide file list" makes `fileDock` `isHidden()`; "Show file list" brings
   it back and the check mark follows
 - **Log window show/hide**: the centre is a vertical QSplitter, the log sits in the lower half by
@@ -348,6 +349,18 @@ password sample there are 3 extra job assertions, and the 2 "valid range" checks
   dragging to the bottom makes `currentPage` the last page, dragging back to the top returns to
   page 1; only pages near the viewport are rendered and distant pages drop their bitmaps (an 80-page
   document can be scrolled end to end without eating memory)
+- **Page layouts (single / two-page spread / four pages)**: the nav row carries `layoutModeButton` whose
+  menu has the three entries, and `View → Page layout` exposes the same mutually exclusive group, so the
+  check marks follow whichever side you click. In the two-page spread pages 1 and 2 share a row (tops within
+  2 px, page 2 to the right of page 1); in four pages page 3 sits under page 1 and page 4 under page 2 (a 2×2
+  screen) and **the gap between blocks is wider than the gap inside one** (30 px vs 14 px). Every layout scales
+  the current screen into the viewport (the fuller the screen, the lower the percentage — the rule is always
+  "this screen just fits"), the current page survives
+  the switch, and jumping to page 4 or 6 lands on the screen that holds it. Each layout also asserts that the
+  page labels really are `isVisible()` and at least one has a non-null `pixmap()` — pages are positioned with
+  `setGeometry` rather than through a `QLayout`, and a layout's `addWidget()` is what normally shows a freshly
+  created child; skip the explicit `show()` and the canvas is a grey field while the geometry assertions still
+  pass (hidden widgets have geometry too)
 - **Zoom and scroll**: at 300% both scroll bars have `maximum() > 0` and can reach the middle of the
   page; at 50% the horizontal one is zero; after "fit width" the horizontal `maximum() == 0` and the
   canvas does not exceed the viewport; after "fit window" there is no horizontal bar and one whole
@@ -381,10 +394,12 @@ password sample there are 3 extra job assertions, and the 2 "valid range" checks
   the selection runs to the end of the page
 - **View state persistence**: the smoke test points QSettings at
   `%TEMP%\jianxpdf-ui-smoke-settings` (the real layout is untouched); it switches to right-docked,
-  folds the navigation row, hides the log, hides the file list and hides the bookmark panel, then
+  folds the navigation row, hides the log, hides the file list, hides the bookmark panel and switches to the
+  two-page spread, then
   `window.close()` triggers the save, and a second `MainWindow` is created: the assertions are that
   the log is still hidden, the file list is still hidden, the bookmark panel is still hidden,
-  `dockRightAction` is still checked, `isNavCollapsed()` is still true, and the INI directory really
+  `dockRightAction` is still checked, `isNavCollapsed()` is still true, `layoutMode()` is still the
+  two-page spread with `layoutDuoAction` checked, and the INI directory really
   exists (the bookmark panel is shown again at the end so the next start is not missing a panel)
 - **Drag and drop**: the main window has `acceptDrops`; dropping a PDF `QDropEvent` straight onto the
   window really adds it to the list; the same file dropped twice is de-duplicated; unsupported types
@@ -429,13 +444,20 @@ as one PNG each (27 in total):
 ```
 
 `main-window / main-window-scroll / main-window-right / main-window-log-hidden / main-window-zoom /
-main-window-nav-collapsed / main-window-bookmarks / main-window-bookmark-hidden / about-dialog /
+main-window-nav-collapsed / main-window-bookmarks / main-window-bookmark-hidden /
+main-window-text-selection / main-window-selection-highlight / main-window-two-column-right /
+main-window-font-paragraph / main-window-font-red-italic / preview-menu-font / preview-menu-font-color /
+main-window-layout-duo / main-window-layout-quad / about-dialog /
 merge-dialog / extract-dialog / convert-dialog / page-editor-dialog /
 metadata-dialog / security-dialog / compress-dialog / watermark-dialog / watermark-dialog-image /
 imgtopdf-dialog / ocr-dialog / annot-dialog / link-dialog / find-replace-dialog /
-replace-image-dialog / form-dialog` **can be opened directly to inspect the layout** without a real
+replace-image-dialog / form-dialog / form-create-dialog / batch-convert-dialog / batch-split-dialog /
+batch-redact-dialog / redact-dialog / sign-image-dialog / print-dialog` — **forty-two shots that can be
+opened directly to inspect the layout** without a real
 desktop (`main-window-scroll` is the seam between pages 1 and 2 — the light grey band in the middle
-is the page boundary; `main-window-log-hidden` is the preview filling the area after the log is
+is the page boundary; `main-window-layout-duo` / `main-window-layout-quad` are the two-page spread
+(two pages side by side) and four pages (2×2 blocks with a wider gap between blocks);
+`main-window-log-hidden` is the preview filling the area after the log is
 hidden; `main-window-zoom` is 300% with the right/bottom scroll bars visible;
 `main-window-nav-collapsed` is the bottom row folded down to a single `◂ 展开` button;
 `main-window-bookmarks` is the "Bookmarks / Outline" panel open on the right (two columns, multi-level
@@ -468,7 +490,7 @@ selects it first):
 | Convert(&C) | Start conversion… (`Ctrl+Enter`) | First shows the **target format dialog**: file list + `pdf` / `docx` choice + output directory (empty = next to the source) + PDF password; only after confirming are jobs queued |
 | PDF Tools(&P) | Merge PDFs… / Split PDF… / Extract pages… / Page editor… ‖ Metadata… / Encrypt / Decrypt… / Digital signature… / Handwritten signature… / Compress… / Watermark… / Images to PDF… / OCR text recognition… (the first four are page-level, the nine after the separator are document-level, each opens its own window) | See the table below |
 | Edit & Annotate(&E) | Edit text & images… / Annotations… / Add hyperlink… / Find & replace… / Forms… | See "Edit & Annotate menu items" below |
-| View(&V) | **Two-level submenus**: `File list ▸` (show / hide ‖ left / right) + `Log window ▸` (show / hide) + `Bookmarks ▸` (show / hide) + `Zoom ▸` (zoom in / zoom out ‖ fit width / fit window / actual size 100%) | Panel visibility and dock side (you can also drag the panel out into a floating window); log visibility; bookmark panel visibility; zoom and fit |
+| View(&V) | **Two-level submenus**: `File list ▸` (show / hide ‖ left / right) + `Log window ▸` (show / hide) + `Bookmarks ▸` (show / hide) + `Zoom ▸` (zoom in / zoom out ‖ fit width / fit window / actual size 100%) + `Page layout ▸` (single page / two-page spread / four pages) | Panel visibility and dock side (you can also drag the panel out into a floating window); log visibility; bookmark panel visibility; zoom and fit; how many pages one screen holds and how they are arranged (the same actions as the layout button in the bottom row) |
 | Help(&H) | Capability report | Shows backend / LibreOffice / OCR diagnostics (the LibreOffice version comes from the cache; before the first conversion it says "not detected") |
 | Help(&H) | Download LibreOffice… | Looks up the latest stable version on the official LibreOffice site, downloads the Windows x64 MSI into Downloads, then asks whether to install it |
 | Help(&H) | About JianxPdf… | Short description + version (taken from `project(JianxPdf VERSION …)`, currently 1.0.0) + contact / e-mail (the e-mail is a link that opens the default mail client) |
@@ -591,10 +613,10 @@ the left panel and the preview widens accordingly; `Show file list` brings it ba
 **There is no toolbar at the top of the window**; all navigation moved into the **bottom row** — the
 status bar — on the same line as the `0%` progress bar: on the left the permanent backend status
 (`PDF backend: mupdf (available)`), towards the right
-`Previous / Next / Zoom in / Zoom out / [page] / total pages / percentage`, and at the far right the
+`Previous / Next / Zoom in / Zoom out / [page] / total pages / percentage / Single page ▾`, and at the far right the
 `收起 ▸` button plus the progress bar. The preview does not give up a row of height for it and no
 floating bar covers the page.
-Click `收起 ▸`: those buttons and the page box hide, leaving only `◂ 展开` (the row height is
+Click `收起 ▸`: those buttons, the page box and the layout button hide, leaving only `◂ 展开` (the row height is
 unchanged so the bottom row does not jump); click again to bring them back.
 
 | Bottom row | Purpose |
@@ -604,8 +626,9 @@ unchanged so the bottom row does not jump); click again to bring them back.
 | `Zoom in` / `Zoom out` (`Ctrl++` / `Ctrl+-`) | Fixed steps: 8/10/15/25/33/50/67/75/100/125/150/175/200/250/300/400/600/800% |
 | Page input box + ` / N` | **Type a page and press Enter (or leave the field) to jump there**; the range is clamped to 1..pageCount |
 | Zoom percentage | Current factor, so 150% and 300% are obvious at a glance |
+| `Single page ▾` / `Two-page spread ▾` / `Four pages ▾` | How many pages one screen holds and how they are arranged — see "Page layouts" below |
 | Progress bar + `0%` | Job progress (conversion / merge / split …), same row as the buttons above |
-| `收起 ▸` / `◂ 展开` | Folds or expands those buttons (the state is remembered for the next start) |
+| `收起 ▸` / `◂ 展开` | Folds or expands those buttons, including the layout button (the state is remembered for the next start) |
 
 The progress bar and backend status live in the status bar; the "Pending files" panel has its own
 Add files / Remove selected buttons and the hint "double-click a PDF to preview; you can drag files
@@ -621,27 +644,49 @@ restored on the next start, so no re-arranging every time.
 | Log visibility / height | `view/logVisible`, `view/logHeight` | The height at the time of hiding is kept and restored on show or next start |
 | Bottom navigation row folded / expanded | `view/navCollapsed` | Reopening while folded stays folded, with a single `◂ 展开` |
 | Bookmark panel visibility | `view/bookmarkVisible` | Works together with `window/dockState`: `saveState()` does not store hidden docks, so visibility is stored separately |
+| Preview page layout | `view/layoutMode` | `1` / `2` / `4` = single / two-page spread / four pages, single by default; the next start arranges pages with it |
 
 The file lives at `%APPDATA%\JianxPdf\JianxPdf.ini` (separate from the working directory
 `%LOCALAPPDATA%\JianxPdf\work`). **Deleting that file restores the default layout**: centred window,
 file list on the left and visible, log visible (640:140), bookmark panel on the right, navigation row
-expanded.
+expanded, layout back to a single page.
 
-**Zoom and continuous scrolling**: all pages are stacked vertically in one canvas (14 px light grey
-gaps between pages); the wheel or the right scroll bar takes you all the way down — it is not
-"one page at a time with buttons". Only pages near the viewport are rendered into bitmaps; scrolling
-fills them in and distant pages release theirs, so an 80-page document does not eat hundreds of MB.
-The current page follows "which page the top of the viewport is on", and the page box and page count
-move with it; above the viewport width a horizontal scroll bar appears at the bottom, and it
-disappears when the whole page fits.
+**Zoom and continuous scrolling**: the pages are stacked into one canvas you scroll down (it is not
+"one page at a time with buttons"). Only pages within 400 px above and below the viewport are rendered
+into bitmaps; scrolling fills them in and distant pages release theirs, so an 80-page document does not
+eat hundreds of MB. The current page follows "which page the top of the viewport is on", and the page box
+and page count move with it; once the content is wider than the canvas a horizontal scroll bar appears at
+the bottom, and it disappears when everything fits.
 
 | Action | Effect |
 | --- | --- |
-| Bottom row `Zoom in` / `Zoom out` (`Ctrl++` / `Ctrl+-`) | Fixed steps, repeated clicks stop on a step |
+| Bottom row `Zoom in` / `Zoom out` (`Ctrl++` / `Ctrl+-`) | Fixed steps (8%–800%), repeated clicks stop on a step |
 | `Ctrl + wheel` (inside the preview) | Zooms around **the pointer position**, so what is under the cursor stays put |
-| `Fit width` (`Ctrl+1`) | Page width fills the viewport and horizontal scrolling is no longer needed (the vertical scroll bar width and page margins are reserved, so no second bar pops in) |
-| `Fit window` (`Ctrl+0`) | One whole page fits the viewport height; the other pages are still below, scroll to see them |
+| `Fit width` (`Ctrl+1`) | **The current screen** fills the viewport width and horizontal scrolling is no longer needed (the vertical scroll bar width and page margins are reserved, so no second bar pops in) |
+| `Fit window` (`Ctrl+0`) | **The current screen** fits the viewport height; the other screens are still below, scroll to see them |
 | `Actual size` (`Ctrl+Alt+0`) | Back to 100% (zoom=1, one page at 72 dpi, native pixels) |
+
+**Page layouts (single / two-page spread / four pages)**: how many pages a screen holds is chosen on the
+layout button in the bottom row (`Single page ▾`) or under `View → Page layout`; both drive the same
+actions, so the check mark follows whichever you use. Single (default) stacks pages one per row; the
+two-page spread puts two pages side by side; four pages form a 2×2 block **with a wider gap between blocks
+(30 px) than between pages inside one (14 px)**, so the groups are visible at a glance. Each screen divides
+its width by the page widths and its height by the page heights, and a page left over (page 9 in a
+two-page spread, say) gets a screen of its own instead of a half-empty row. An odd trailing screen no
+longer counts the gap of the empty column/row, and the canvas is at least as big as the viewport, so no
+white strip shows at the sides.
+
+| Action | Effect |
+| --- | --- |
+| Pick `Single page` / `Two-page spread` / `Four pages` | Pages are re-laid out immediately and **the current screen is scaled proportionally to fit the viewport** (the fuller the screen, the lower the percentage — the rule is always "this screen just fits"), the scroll position snaps to the top of that screen and centres horizontally, and the zoom read-out updates |
+| Switching layout | The current page stays where the reader left it (no jump back to page 1); jumping to a page afterwards scrolls to the screen that contains it |
+| Resize the window | Page positions and sizes are recomputed for the new viewport; already rendered bitmaps are kept (no white flash, no re-render) |
+| Choose a layout, then close the window | Saved to `view/layoutMode` and reused on the next start |
+
+> The spreads are for comparing pages (front/back of a form, drawing plus notes, a table split across a
+> scanned gutter); reading long text is still easiest one page at a time. The layout only decides *where*
+> a page sits on the canvas — selection, copying and annotations are all computed from page index plus
+> in-page coordinates, so switching layouts does not disturb them.
 
 **Selecting and copying text**: press and drag with the left button over a page to select text — it snaps to
 characters, works across lines and across pages, and the cursor turns into an I-beam over text, with a
@@ -931,13 +976,14 @@ Everything marked "verified" was run on a real machine against `build\mupdf`
 | Capability | Module | Status |
 | --- | --- | --- |
 | Project build / Qt GUI start-up | ui | ✅ Verified (title `JianxPdf — PDF/Word 转换与预览`, centred on start) |
-| Menu-based UI refactor (six entries into menus + dockable file panel + three dialogs) | ui | ✅ Verified (`jianxpdf_ui_smoke` **passes all 198 assertions**; the 27 screenshots from `QWidget::grab()` were checked one by one for layout) |
+| Menu-based UI refactor (six entries into menus + dockable file panel + three dialogs) | ui | ✅ Verified (`jianxpdf_ui_smoke` **passes all 436 assertions**; the 42 screenshots from `QWidget::grab()` were checked one by one for layout) |
 | Direct editing in the preview (right-click → drag a box → replace / add text / annotate / hyperlink / replace image) | core + CLI + C ABI + ui | ✅ Verified (`iw8ben.pdf` page 2, box around `instructions for` replaced with `SMOKE-REPLACED`: output `<name>_已编辑.pdf`, `findText` hits page 2, and **page 9 text is byte-for-byte unchanged**; then a box on an empty spot of page 3 with `加字冒烟 ABC 123`, Chinese is searchable; CLI `replace-at` / `add-text` and the same C ABI functions each run once) |
 | Centred start-up / product name JianxPdf | ui | ✅ Verified (window lands at (128,32), matching the available-area centre; title, the first CLI line and the docx metadata creator are all JianxPdf) |
 | Bookmarks / outline management (read / add / edit / delete / move / export) | core + CLI + C ABI + ui | ✅ Verified (on the core side `fz_load_outline` is flattened and pages come from `fz_page_number_from_location` (unresolvable external links become 0 instead of relying on `uri == nullptr`); write-back uses the outline iterator to delete the old tree and insert one by one; `iw8ben.pdf` reads 12 entries over 3 levels, and 5 entries including Chinese are written and read back with identical levels and pages; pypdf cross-checks that the `/First`–`/Next` chain of `/Outlines` really points at `/Dest`; CLI `outline` / `set-outline` and C ABI `pw_pdf_outline` / `pw_pdf_set_outline` each run once; the UI side is covered by the smoke assertions above) |
-| View state persistence (file list / log / bookmark panel visibility, dock side, log height, window geometry) | ui / QSettings | ✅ Verified (closing writes `%APPDATA%\JianxPdf\JianxPdf.ini`; a second window created in the same process comes back with hidden panels and the right dock side) |
+| View state persistence (file list / log / bookmark panel visibility, dock side, log height, page layout, window geometry) | ui / QSettings | ✅ Verified (closing writes `%APPDATA%\JianxPdf\JianxPdf.ini`; a second window created in the same process comes back with hidden panels, the right dock side and the two-page spread) |
 | Consecutive in-place preview edits (12 edits in a row / 12 drag-and-write rounds / 6 full interaction rounds, none crash, none jump to page 1) | ui / PdfViewWidget + MainWindow | ✅ Verified (three things: page tops now computed by summing `pageHpt_` (no longer reading `QLabel::geometry()` before layout runs), `reloadAfterInline` restores the scroll position via `scrollValue`, and the rubber band is a `QPointer` with `clearPages()` cleanup and cross-page recreation; the reverse verification is in `docs/ARCHITECTURE.md`) |
-| Continuous preview scrolling (all pages stacked + lazy rendering + scroll-inferred current page) | ui / PdfViewWidget | ✅ Verified (9-page and 63-page documents both pass the smoke test: page count matches, scrolling to the bottom moves the current page to the last page, only pages within ±400 px of the viewport are rendered; the 63-page round of 106 assertions finishes in 10 s) |
+| Continuous preview scrolling (page stack + lazy rendering + scroll-inferred current page) | ui / PdfViewWidget | ✅ Verified (9-page and 63-page documents both pass the smoke test: page count matches, scrolling to the bottom moves the current page to the last page, only pages within ±400 px of the viewport are rendered; the 63-page round of 106 assertions finishes in 10 s) |
+| Preview page layouts (single page / two-page spread / four pages 2×2) | ui / PdfViewWidget + MainWindow | ✅ Verified (inside the 436 smoke assertions: the page-rectangle relations for all three layouts — same row, same column, wider gap between 2×2 blocks — the current screen scaled into the viewport, the current page surviving both a layout switch and a jump to page 4 or 6, returning to single page restoring the vertical column, and the spread still being the spread after a restart; the new screenshots were inspected one by one, and all three layouts were clicked through in the real app) |
 | DOCX generation (OOXML + zip) | core / DocxWriter | ✅ Verified (python-docx parses it: paragraph styles and escaping are correct) |
 | Config probing / capability report | core / Config | ✅ Verified (`JianxPdf-cli.exe doctor` reports all three green) |
 | Job queue and progress callbacks | core / JobQueue | ✅ Verified (the UI log and progress bar go through this path) |

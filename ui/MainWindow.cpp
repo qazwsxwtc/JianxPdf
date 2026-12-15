@@ -1935,6 +1935,43 @@ void MainWindow::createMenus() {
     actualAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+0")));
     connect(actualAct, &QAction::triggered, this, [this] { viewer_->setZoom(1.0); });
 
+    // 页面布局：预览一屏显示几页（单页竖排 / 双页并排 / 四页 2×2）。
+    // 和右下角导航条上的版式按钮是同一组开关，哪边切的都会把另一边的勾选同步上
+    auto* layoutMenu = viewMenu->addMenu(TR("页面布局"));
+    layoutMenu->setObjectName(QStringLiteral("menuPageLayout"));
+    auto* layoutGroup = new QActionGroup(this);
+    layoutGroup->setExclusive(true);
+    const struct {
+        PdfViewWidget::LayoutMode mode;
+        const char* name;
+        const char* objectName;
+        const char* tip;
+    } kLayoutItems[] = {
+        {PdfViewWidget::LayoutMode::Single, "单页", "layoutSingleAction",
+         "一屏 1 页，竖着往下滚（连续滚动）"},
+        {PdfViewWidget::LayoutMode::Duo, "双页", "layoutDuoAction", "一屏 2 页并排，跨页对照"},
+        {PdfViewWidget::LayoutMode::Quad, "四页", "layoutQuadAction", "一屏 4 页，2×2 摆开"},
+    };
+    for (const auto& item : kLayoutItems) {
+        QAction* act = layoutMenu->addAction(TR(item.name));
+        act->setObjectName(QString::fromLatin1(item.objectName));
+        act->setToolTip(TR(item.tip));
+        act->setCheckable(true);
+        act->setActionGroup(layoutGroup);
+        act->setChecked(viewer_->layoutMode() == item.mode);
+        const PdfViewWidget::LayoutMode mode = item.mode;
+        connect(act, &QAction::triggered, this, [this, mode] { viewer_->setLayoutMode(mode); });
+    }
+    // 从导航条的版式按钮切过去时，菜单勾选跟着走
+    connect(viewer_, &PdfViewWidget::layoutModeChanged, this, [this](int pagesPerScreen) {
+        const char* objectNames[] = {"layoutSingleAction", "layoutDuoAction", "layoutQuadAction"};
+        const int pageCounts[] = {1, 2, 4};
+        for (int i = 0; i < 3; ++i) {
+            auto* act = findChild<QAction*>(QString::fromLatin1(objectNames[i]));
+            if (act != nullptr) act->setChecked(pageCounts[i] == pagesPerScreen);
+        }
+    });
+
     // 用户自己拖动面板（或拖成浮动窗口、点标题栏关闭）后，把菜单勾选状态跟真实状态对齐
     connect(fileDock_, &QDockWidget::dockLocationChanged, this, [this](Qt::DockWidgetArea area) {
         const bool right = (area == Qt::RightDockWidgetArea);
@@ -2284,6 +2321,9 @@ void MainWindow::saveViewState() {
                       bookmarkDock_ != nullptr && !bookmarkDock_->isHidden());
     settings.setValue(QStringLiteral("view/navCollapsed"),
                       viewer_ != nullptr && viewer_->isNavCollapsed());
+    // 页面版式（1/2/4 页一屏）：下次打开还按这个排
+    settings.setValue(QStringLiteral("view/layoutMode"),
+                      viewer_ != nullptr ? static_cast<int>(viewer_->layoutMode()) : 1);
     settings.sync();
 }
 
@@ -2302,6 +2342,11 @@ void MainWindow::restoreViewState() {
     // 底部导航条上次是收起状态的话，这次也别自己弹开
     if (viewer_ != nullptr) {
         viewer_->setNavCollapsed(settings.value(QStringLiteral("view/navCollapsed"), false).toBool());
+        // 上次的页面版式（没记过 = 单页）：setLayoutMode 会把菜单勾选一起同步
+        const int layoutMode = settings.value(QStringLiteral("view/layoutMode"), 1).toInt();
+        viewer_->setLayoutMode(layoutMode == 4   ? PdfViewWidget::LayoutMode::Quad
+                               : layoutMode == 2 ? PdfViewWidget::LayoutMode::Duo
+                                                 : PdfViewWidget::LayoutMode::Single);
     }
 
     // restoreState 之后 dock 的真实状态可能和菜单的初始勾选不同：统一按真实状态同步一遍

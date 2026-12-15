@@ -340,7 +340,8 @@ PageItem(QLabel)                     <- 位图仍归 QLabel 画，选中的蓝�
    geometry 都是 0；`showPage()` 拿它算页顶，滚动条被设成 0，于是每次改完都跳回第 1 页。
    现在按 `pageHpt_` 累加算页顶（`kPageMargin + Σ(页高 + kPageGap)`）；
    `updateVisiblePages()` 和 `syncCurrentPage()` 同改——它们原来也按 geometry 判"在不在视口附近"，
-   布局未生效时会把全部页判成可见、整份渲染。
+   布局未生效时会把全部页判成可见、整份渲染。（加了多页版式之后，这套累加换成
+   `layoutScreens()` 算出的屏表，见下一节，"不回读 geometry"这条约束不变。）
 2. **页码不够，还要还原滚动值**。`reloadAfterInline(output, page, scrollValue)`：
    在 `closeDocument()` **之前**取 `verticalScrollValue()`，重载完 `showPage(page)` 再
    `setVerticalScrollValue(saved)`。只回到"第几页"是不够的——同一页里改的是上半还是下半，
@@ -359,6 +360,41 @@ press 用 `LeftButton/LeftButton`、move 用 `NoButton/LeftButton`、release 用
 
 对应冒烟三段压测：连改 12 次（改字/加字/删字交替）、拖框 + 写回 12 轮、完整交互 6 轮，
 每段都断言"页码没变 / 滚动位置没变 / 产物里能搜到新字"。
+
+   预览版式：单页 / 双页 / 四页共用一套"屏"模型
+
+`LayoutMode{ Single=1, Duo=2, Quad=4 }` 不是三套排布代码，而是"一屏摆 K 页"这一个模型的三个取值：
+单页 K=1 竖排、双页 K=2 一行两页、四页 K=4 一行两页×两行。屏与屏竖向摞起来，页与页的缝 14px、
+四页的组间缝 30px（`kQuadScreenGap`，让 2×2 的组边界看得出来）。于是几何只有一处要算——
+`layoutScreens()` 一次算完 `screenTop_ / screenLeft_ / screenW_ / screenH_ / canvasW_ / canvasH_`，
+`pageRectInCanvas(page)` 退化成一个 O(1) 查表（屏号 = page / K，组内位置 = page % K），
+`pageIndexAtCanvasPos()`、`updateVisiblePages()`、`syncCurrentPage()`、`fitWidth()/fitPage()`
+全都复用这一份数据。
+
+1. **几何只从数据来，不回读 `geometry()`**。同上一条坑：页 label 是 `setGeometry` 手工摆的，
+   读回来的一手几何取决于事件循环跑到哪儿了。所以列宽按页宽比例分、行高按页高比例分，
+   算完直接摆；测双页"两页同一行"用的是两个 label `mapTo(canvas_)` 出来的矩形，不是内部字段。
+2. **手工摆位必须自己 `show()`**（这轮踩的那个）。页 label 以前走 `canvasLayout_->addWidget(label)`，
+   `QLayout::addChildWidget` 里替你做了一次 `if (visible) w->show()`；换成 `setGeometry` 之后这步没了——
+   Qt 的语义是"往已经可见的父件里加子件，必须自己 show"。症状很坑：画布一片灰、拖选没反应，
+   但所有几何断言全绿，因为**隐藏件也有正确的 geometry**。修法是 `buildPages()` 末尾 `label->show()`，
+   并且断言里补"每个页 `isVisible()` + 至少一页 `!pixmap().isNull()`"，让这类问题下次当场就红。
+3. **切版式 = 重排 + 把当前屏塞进视口**。`fitCurrentScreen()` 按当前屏的宽高比例算缩放，
+   滚到该屏顶部、水平居中，并把 `pageLock_ = currentPage_`——否则"视口左上角落在哪一页"
+   会在重排的一瞬间把当前页改掉。`pageLock_` 同时保住了跳页：跳到同屏内的另一页时视口没动，
+   如果不锁，`syncCurrentPage()` 会把它顶回屏首那一页。
+4. **落单的页不占空缝，画布不留白边**。`layoutScreens()` 里 `if (colW[1] > 0) w += kPageGap;`
+   `if (rowH[1] > 0) h += kPageGap;`——9 页在双页里最后一屏只有第 9 页，若照抄两列宽度会把那条
+   不存在的列缝算进屏宽，落单页就偏出半个缝。`canvasW_/canvasH_` 取 `qMax(内容尺寸, 视口尺寸)`，
+   否则整屏缩放后画布比视口窄，左右各露一条白。
+5. **改窗口大小只重排，不清位图**。`resizeEvent()` → `relayoutPages()`：重算屏几何并 `setGeometry`，
+   但**不**碰已渲染的 pixmap——清空重渲染会在每次拖动边框时闪白，而且 `updateVisiblePages()`
+   本来就会按新视口补渲染真正需要的页。
+
+版式入口有两个：底部导航条的 `layoutModeButton`（`InstantPopup`，文字就是"当前版式 ▾"）和
+`视图 → 页面布局`，两边共用同一组 `QAction`（`navLayout*` 与 `layout*` 成对，勾选由
+`QActionGroup` 互斥保证），状态写 `view/layoutMode`（1/2/4）。没有文档时 `setLayoutMode()`
+只记状态不排页，`openDocument()` 之后若版式不是单页再补一次 `fitCurrentScreen()`。
 
    书签 / 目录的三条约定
 

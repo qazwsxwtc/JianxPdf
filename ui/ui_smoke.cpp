@@ -2047,6 +2047,124 @@ int main(int argc, char** argv) {
             QApplication::processEvents();
             check(view->zoom() > beforeWheel, TR("Ctrl + 滚轮在预览区里放大一档"));
 
+            // ---- 页面版式：单页 / 双页 / 四页（一屏显示几页、怎么摆）----
+            {
+                auto* layoutBtn = window.findChild<QToolButton*>(QStringLiteral("layoutModeButton"));
+                check(layoutBtn != nullptr && layoutBtn->menu() != nullptr &&
+                          layoutBtn->menu()->actions().size() == 3,
+                      TR("导航条上有版式按钮，点开是单页/双页/四页三项"));
+                auto* actSingle = window.findChild<QAction*>(QStringLiteral("layoutSingleAction"));
+                auto* actDuo = window.findChild<QAction*>(QStringLiteral("layoutDuoAction"));
+                auto* actQuad = window.findChild<QAction*>(QStringLiteral("layoutQuadAction"));
+                auto* menuLayout = window.findChild<QMenu*>(QStringLiteral("menuPageLayout"));
+                check(menuLayout != nullptr && actSingle != nullptr && actDuo != nullptr &&
+                          actQuad != nullptr,
+                      TR("视图-页面布局里有单页/双页/四页三项"));
+                check(view->layoutMode() == PdfViewWidget::LayoutMode::Single && actSingle->isChecked(),
+                      TR("默认版式是单页"));
+
+                const double zoomBeforeLayout = view->zoom();
+                auto rectOf = [&](int i) {
+                    const auto items =
+                        canvasWidget->findChildren<QLabel*>(QStringLiteral("pageItem"));
+                    return QRect(QPoint(items.at(i)->mapTo(canvasWidget, QPoint(0, 0))),
+                                 items.at(i)->size());
+                };
+                auto itemCount = [&] {
+                    return canvasWidget->findChildren<QLabel*>(QStringLiteral("pageItem")).size();
+                };
+                // 页 label 是自己 setGeometry 摆的（不走布局）：布局会顺带 show() 新 child，
+                // 手工摆位时必须自己 show。漏掉的话画布只有一片灰，可几何断言照样全绿
+                //（隐藏件也有 geometry），所以这里必须断言"真的可见 + 真的画出了位图"。
+                auto pagesShownOnScreen = [&] {
+                    const auto items =
+                        canvasWidget->findChildren<QLabel*>(QStringLiteral("pageItem"));
+                    if (items.isEmpty()) return false;
+                    bool anyPixmap = false;
+                    for (const QLabel* item : items) {
+                        if (!item->isVisible()) return false;
+                        // Qt6 的 pixmap() 返回值不是指针
+                        if (!item->pixmap().isNull()) anyPixmap = true;
+                    }
+                    return anyPixmap;
+                };
+                check(pagesShownOnScreen(),
+                      TR("页在画布上是可见的，且视口附近的页渲染出了位图"));
+
+                // 双页：第 1、2 页并排在同一行，这一屏缩放到装进视口
+                view->setLayoutMode(PdfViewWidget::LayoutMode::Duo);
+                QApplication::processEvents();
+                check(view->layoutMode() == PdfViewWidget::LayoutMode::Duo,
+                      TR("能切到双页版式"));
+                check(actDuo->isChecked() && !actSingle->isChecked(),
+                      TR("从预览切版式后，视图菜单的勾选跟着走"));
+                if (itemCount() >= 2) {
+                    const QRect r0 = rectOf(0);
+                    const QRect r1 = rectOf(1);
+                    check(qAbs(r0.top() - r1.top()) <= 2 && r1.left() >= r0.right() - 1,
+                          TR("双页版式下第 1、2 页并排在同一行"));
+                    check(r0.height() <= scroll->viewport()->height() + 4,
+                          TR("双页版式把这一屏（两页）缩放到装进视口"));
+                    check(pagesShownOnScreen(), TR("切到双页后页依然可见并渲染"));
+                    shoot(&window, "main-window-layout-duo");
+                }
+                view->showPage(4);
+                QApplication::processEvents();
+                check(view->currentPage() == 4,
+                      TR("双页版式跳到第 4 页后，当前页保持是 4"));
+
+                // 四页：2×2 一组，组间缝比屏内页缝宽，一屏装下四页
+                view->setLayoutMode(PdfViewWidget::LayoutMode::Quad);
+                QApplication::processEvents();
+                check(view->layoutMode() == PdfViewWidget::LayoutMode::Quad,
+                      TR("能切到四页版式"));
+                check(actQuad->isChecked(), TR("切到四页后菜单勾选跟着走"));
+                if (itemCount() >= 4) {
+                    const QRect r0 = rectOf(0);
+                    const QRect r1 = rectOf(1);
+                    const QRect r2 = rectOf(2);
+                    const QRect r3 = rectOf(3);
+                    check(qAbs(r0.top() - r1.top()) <= 2 && r1.left() >= r0.right() - 1,
+                          TR("四页版式第 1、2 页在第一行并排"));
+                    check(qAbs(r2.left() - r0.left()) <= 2 && r2.top() >= r0.bottom() - 1,
+                          TR("四页版式第 3 页在第 1 页正下方（2×2）"));
+                    check(qAbs(r3.left() - r1.left()) <= 2 && r3.top() >= r1.bottom() - 1,
+                          TR("四页版式第 4 页在第 2 页正下方"));
+                    check(r3.bottom() <= scroll->viewport()->height() + 4,
+                          TR("四页版式把 2×2 这一屏缩放到装进视口"));
+                    check(pagesShownOnScreen(), TR("切到四页后页依然可见并渲染"));
+                    if (itemCount() >= 5) {
+                        const QRect r4 = rectOf(4);
+                        check(r4.top() - r3.bottom() > r2.top() - r1.bottom(),
+                              TR("四页版式的组间缝比屏内页缝宽（2×2 成组）"));
+                    }
+                    shoot(&window, "main-window-layout-quad");
+                }
+                check(view->currentPage() == 4,
+                      TR("切到四页版式后当前页还是用户在看的那一页"));
+
+                view->showPage(6);
+                QApplication::processEvents();
+                check(view->currentPage() == 6,
+                      TR("四页版式跳到第 6 页（第二屏）后当前页是 6"));
+
+                // 菜单项点回单页：页重新竖排成一列，并把缩放恢复，别影响后面的用例
+                actSingle->trigger();
+                QApplication::processEvents();
+                check(view->layoutMode() == PdfViewWidget::LayoutMode::Single &&
+                          actSingle->isChecked(),
+                      TR("菜单里点「单页」能切回单页版式"));
+                if (itemCount() >= 2) {
+                    const QRect r0 = rectOf(0);
+                    const QRect r1 = rectOf(1);
+                    check(qAbs(r1.left() - r0.left()) <= 2 && r1.top() >= r0.bottom() - 1,
+                          TR("切回单页后第 2 页在第 1 页正下方（竖排一列）"));
+                    check(pagesShownOnScreen(), TR("切回单页后页依然可见并渲染"));
+                }
+                view->setZoom(zoomBeforeLayout);
+                QApplication::processEvents();
+            }
+
             // 导航条挂在状态栏上：和右下角任务进度同一行，预览区不再被占一行
             auto* pageNav = window.findChild<QWidget*>(QStringLiteral("pageNav"));
             auto* pageSpin = window.findChild<QSpinBox*>(QStringLiteral("pageSpin"));
@@ -2751,6 +2869,11 @@ int main(int argc, char** argv) {
                 if (hideBmAgain != nullptr) hideBmAgain->trigger();
                 QApplication::processEvents();
             }
+            // 页面版式也一起记：这次切成双页，重开后还得是双页
+            QAction* duoAgain = window.findChild<QAction*>(QStringLiteral("layoutDuoAction"));
+            check(duoAgain != nullptr, TR("持久化测试要用的版式动作在"));
+            if (duoAgain != nullptr) duoAgain->trigger();
+            QApplication::processEvents();
             window.close();  // closeEvent 里写 INI
             QApplication::processEvents();
 
@@ -2771,6 +2894,15 @@ int main(int argc, char** argv) {
             QApplication::processEvents();
             auto* viewSecond = second.findChild<PdfViewWidget*>();
             check(viewSecond != nullptr && viewSecond->isNavCollapsed(), TR("重开后底部导航条仍是收起状态"));
+            // 版式恢复：上次退出前切到了双页，这次打开还是双页（菜单勾选也跟着）
+            QAction* duoSecond = second.findChild<QAction*>(QStringLiteral("layoutDuoAction"));
+            check(viewSecond != nullptr && viewSecond->layoutMode() == PdfViewWidget::LayoutMode::Duo,
+                  TR("重开后页面版式仍是双页"));
+            check(duoSecond != nullptr && duoSecond->isChecked(), TR("重开后双页的菜单勾选还在"));
+            // 收尾切回单页再关，别让下一次启动默认就是双页
+            QAction* singleSecond = second.findChild<QAction*>(QStringLiteral("layoutSingleAction"));
+            if (singleSecond != nullptr) singleSecond->trigger();
+            QApplication::processEvents();
             check(QDir(settingsDir).exists(), TR("视图状态确实写进了 INI 目录"));
             second.close();
         }

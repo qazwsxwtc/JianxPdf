@@ -4,6 +4,8 @@
 #include <QRubberBand>
 
 #include <QAbstractSpinBox>
+#include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
@@ -16,6 +18,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPixmap>
@@ -64,6 +67,8 @@ const int kNavBarHeight = 30;
 const int kPageGap = 14;
 const int kPageMargin = 12;
 const int kPrefetchPx = 400;
+// 四页版式里"一组 2×2"和下一组之间的缝：比屏内的页间距宽一点，四页才看出是成组的
+const int kQuadScreenGap = 30;
 
 // 页面控件：QLabel 画的页面位图，这层再叠"选中的文字"。
 // 位图必须留在 QLabel 自己手里（setPixmap 的原有逻辑一概不动），
@@ -165,11 +170,8 @@ PdfViewWidget::PdfViewWidget(std::shared_ptr<pw::IPdfBackend> backend, QWidget* 
     // 页与页之间的缝要能看出来，所以画布本身铺一层浅灰，页是白的
     canvas_->setStyleSheet(QStringLiteral("QWidget#pdfCanvas { background: #ececec; }"));
     canvas_->setAutoFillBackground(true);
-    // 所有页竖着排成一条：页与页之间 14px 缝，四周留 12px，滚条拉到哪就看到哪
-    canvasLayout_ = new QVBoxLayout(canvas_);
-    canvasLayout_->setContentsMargins(kPageMargin, kPageMargin, kPageMargin, kPageMargin);
-    canvasLayout_->setSpacing(kPageGap);
-    canvasLayout_->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    // 页的位置不交给布局管：单页/双页/四页是按"屏"算出来的坐标，由 applyZoomToPages
+    // 直接 setGeometry（布局反而会把手工摆好的几何覆盖掉）
 
     scroll_ = new QScrollArea(this);
     scroll_->setObjectName(QStringLiteral("pdfScroll"));
@@ -315,6 +317,43 @@ void PdfViewWidget::createNavBar() {
     zoomText_->setStyleSheet("color:#555;");
     navLayout->addWidget(zoomText_);
 
+    // 版式切换：按钮上写着当前版式（单页/双页/四页），点开三选一
+    addSeparator();
+    layoutBtn_ = new QToolButton(navBar_);
+    layoutBtn_->setObjectName(QStringLiteral("layoutModeButton"));
+    layoutBtn_->setPopupMode(QToolButton::InstantPopup);
+    layoutBtn_->setAutoRaise(true);
+    layoutBtn_->setCursor(Qt::PointingHandCursor);
+    layoutBtn_->setToolTip(TR("页面版式：一屏显示 1 页、2 页（并排）或 4 页（2×2）"));
+    auto* layoutMenu = new QMenu(layoutBtn_);
+    layoutActs_.resize(3);
+    const struct {
+        PdfViewWidget::LayoutMode mode;
+        const char* name;
+        const char* objectName;
+        const char* tip;
+    } kLayoutItems[] = {
+        {PdfViewWidget::LayoutMode::Single, "单页", "navLayoutSingleAction",
+         "一屏 1 页，竖着往下滚（连续滚动）"},
+        {PdfViewWidget::LayoutMode::Duo, "双页", "navLayoutDuoAction", "一屏 2 页并排，跨页对照"},
+        {PdfViewWidget::LayoutMode::Quad, "四页", "navLayoutQuadAction", "一屏 4 页，2×2 摆开"},
+    };
+    auto* layoutGroup = new QActionGroup(layoutMenu);
+    layoutGroup->setExclusive(true);
+    for (int i = 0; i < 3; ++i) {
+        QAction* act = layoutMenu->addAction(TR(kLayoutItems[i].name));
+        act->setObjectName(QString::fromLatin1(kLayoutItems[i].objectName));
+        act->setToolTip(TR(kLayoutItems[i].tip));
+        act->setCheckable(true);
+        act->setActionGroup(layoutGroup);
+        const PdfViewWidget::LayoutMode mode = kLayoutItems[i].mode;
+        connect(act, &QAction::triggered, this, [this, mode] { setLayoutMode(mode); });
+        layoutActs_[i] = act;
+    }
+    layoutBtn_->setMenu(layoutMenu);
+    navLayout->addWidget(layoutBtn_);
+    updateLayoutButton();
+
     // 折叠按钮跟在这一组末尾，中间不再插空白：一眼能看出它就是这排控件的收尾
     addSeparator();
     foldBtn_ = new QToolButton(navBar_);
@@ -332,7 +371,7 @@ bool PdfViewWidget::isNavCollapsed() const { return navCollapsed_; }
 void PdfViewWidget::setNavCollapsed(bool collapsed) {
     navCollapsed_ = collapsed;
     QWidget* const controls[] = {prevBtn_, nextBtn_, zoomInBtn_, zoomOutBtn_, pageSpin_, pageTotal_,
-                                 zoomText_};
+                                 zoomText_, layoutBtn_};
     for (QWidget* control : controls) {
         if (control != nullptr) control->setVisible(!collapsed);
     }
@@ -365,6 +404,7 @@ void PdfViewWidget::updateNavBar() {
     // 有文档时缩放按钮始终可用（已经在最大/最小档位时也允许点，点完就停在那儿）
     zoomInBtn_->setEnabled(hasDoc && zoom_ < 8.0 - 1e-6);
     zoomOutBtn_->setEnabled(hasDoc && zoom_ > 0.08 + 1e-6);
+    updateLayoutButton();
     navBar_->setVisible(hasDoc);
 }
 
@@ -719,22 +759,10 @@ PdfViewWidget::CaretPos PdfViewWidget::caretAt(const QPoint& globalPos) const {
     CaretPos pos;
     if (canvas_ == nullptr || pageLabels_.empty()) return pos;
 
-    // 页的上下位置按数据算（刚打开文档时 QLabel::geometry() 还是 0，和别处同一套算法）
+    // 落在哪一页由版式几何直接算（单页/双页/四页同一套；缝里归"还没越过它的那一页"）
     const QPoint inCanvas = canvas_->mapFromGlobal(globalPos);
-    int top = kPageMargin;
-    int target = -1;
-    for (int i = 0; i < static_cast<int>(pageLabels_.size()); ++i) {
-        const int height = qMax(1, int(pageHpt_[i] * zoom_ + 0.5));
-        // 页缝算作上一页的尾巴：往下拖过缝时不会突然跳到下一页的开头
-        if (inCanvas.y() < top + height + kPageGap / 2) {
-            target = i;
-            break;
-        }
-        top += height + kPageGap;
-    }
-    if (target < 0) {  // 拖到最后一页下面
-        target = static_cast<int>(pageLabels_.size()) - 1;
-    }
+    int target = pageIndexAtCanvasPos(inCanvas);
+    if (target < 0) target = static_cast<int>(pageLabels_.size()) - 1;
 
     const std::vector<pw::TextChar>* chars = pageChars(target);
     pos.page = target;
@@ -1080,6 +1108,8 @@ bool PdfViewWidget::openDocument(const QString& path, QString* error) {
     scroll_->show();
     hint_->hide();
     buildPages();  // 所有页先占位排好，只见视口附近那几页真的渲染
+    // 上次退出时是双页 / 四页版式：打开就把这一屏装进视口，别让默认 150% 把四页撑得到处都是
+    if (layoutMode_ != LayoutMode::Single) fitCurrentScreen();
     // 新文档从第 1 页顶部看起：竖直回到顶部、水平居中
     scroll_->verticalScrollBar()->setValue(0);
     QScrollBar* hs = scroll_->horizontalScrollBar();
@@ -1111,13 +1141,19 @@ void PdfViewWidget::clearPages() {
     selAnchor_ = CaretPos();
     selFocus_ = CaretPos();
     for (QLabel* label : pageLabels_) {
-        canvasLayout_->removeWidget(label);
         label->deleteLater();
     }
     pageLabels_.clear();
     pageRendered_.clear();
     pageWpt_.clear();
     pageHpt_.clear();
+    screenTop_.clear();
+    screenLeft_.clear();
+    screenW_.clear();
+    screenH_.clear();
+    canvasW_ = 0;
+    canvasH_ = 0;
+    pageLock_ = -1;
 }
 
 void PdfViewWidget::buildPages() {
@@ -1153,7 +1189,10 @@ void PdfViewWidget::buildPages() {
         if (selectMode_) label->setCursor(Qt::CrossCursor);
         // 框选要靠页面 label 上的鼠标事件，不装过滤器就收不到
         label->installEventFilter(this);
-        canvasLayout_->addWidget(label);
+        // 页的位置是自己 setGeometry 摆的，不走布局：布局会顺带 show() 新加的 child，
+        // 少了这一步，父件（画布）已经可见时新建的 child 默认是隐藏的——
+        // 表现就是画布一片灰、几何断言却全绿（隐藏件照样有 geometry）。
+        label->show();
         pageLabels_.push_back(label);
         pageRendered_.push_back(false);
     }
@@ -1165,53 +1204,274 @@ void PdfViewWidget::buildPages() {
 
 void PdfViewWidget::applyZoomToPages() {
     if (pageLabels_.empty()) return;
-    int contentWidth = 0;
-    int contentHeight = 2 * kPageMargin + kPageGap * (static_cast<int>(pageLabels_.size()) - 1);
+    // 先按当前 zoom + 版式把每一屏的位置算出来，页的几何直接从表里取
+    layoutScreens();
     for (int i = 0; i < static_cast<int>(pageLabels_.size()); ++i) {
-        const int w = qMax(1, int(pageWpt_[i] * zoom_ + 0.5));
-        const int h = qMax(1, int(pageHpt_[i] * zoom_ + 0.5));
-        pageLabels_[i]->setFixedSize(w, h);
+        pageLabels_[i]->setGeometry(pageRectInCanvas(i));
         pageLabels_[i]->clear();
         pageLabels_[i]->setText(TR("第 %1 页").arg(i + 1));
         pageRendered_[i] = false;
-        contentWidth = qMax(contentWidth, w);
-        contentHeight += h;
     }
     // 画布尺寸自己算准，别指望 QScrollArea 帮忙：widgetResizable=false 时它会把
     // 画布压在视口大小，滚条就永远出不来，也就没法"一直往下拉"
-    contentWidth += 2 * kPageMargin;
-    canvasLayout_->activate();
-    canvas_->setMinimumSize(contentWidth, contentHeight);
-    canvas_->resize(contentWidth, contentHeight);
+    canvas_->setMinimumSize(canvasW_, canvasH_);
+    canvas_->resize(canvasW_, canvasH_);
     // 位图全被清掉了：选中块按新尺寸重算（还没渲染的页本来也不画）
     updateSelectionOverlays();
+}
+
+void PdfViewWidget::relayoutPages() {
+    if (pageLabels_.empty() || scroll_ == nullptr) return;
+    // 页尺寸没变（还是那个 zoom），只是画布要跟着视口重新铺满 / 居中：
+    // 走这里而不是 applyZoomToPages，免得把已经渲染好的位图全清掉重画
+    layoutScreens();
+    for (int i = 0; i < static_cast<int>(pageLabels_.size()); ++i) {
+        pageLabels_[i]->setGeometry(pageRectInCanvas(i));
+    }
+    canvas_->setMinimumSize(canvasW_, canvasH_);
+    canvas_->resize(canvasW_, canvasH_);
+    updateVisiblePages();
+    updateSelectionOverlays();
+}
+
+void PdfViewWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    relayoutPages();
+}
+
+// ---------------------------------------------------------------------------
+// 版式几何：单页 / 双页 / 四页共用一套"屏"模型//
+// 一屏里摆 pagesPerScreen() 页（单页 1 竖排、双页 2 并排、四页 2×2），屏与屏之间
+// 竖着摞起来就是整叠画布。所有坐标都由 zoom 和页尺寸直接算出来（不读 geometry），
+// 这样刚建完页、布局还没跑的时候跳页 / 判当前页也不会算错。
+// ---------------------------------------------------------------------------
+
+int PdfViewWidget::pagesPerScreen() const {
+    return static_cast<int>(layoutMode_);
+}
+
+int PdfViewWidget::screenGap() const {
+    // 四页的 2×2 是一组：组间缝宽一点，才不会看成四列连续的长条
+    return layoutMode_ == LayoutMode::Quad ? kQuadScreenGap : kPageGap;
+}
+
+int PdfViewWidget::pagePxW(int index) const {
+    if (index < 0 || index >= static_cast<int>(pageWpt_.size())) return 1;
+    return qMax(1, int(pageWpt_[index] * zoom_ + 0.5));
+}
+
+int PdfViewWidget::pagePxH(int index) const {
+    if (index < 0 || index >= static_cast<int>(pageHpt_.size())) return 1;
+    return qMax(1, int(pageHpt_[index] * zoom_ + 0.5));
+}
+
+void PdfViewWidget::layoutScreens() {
+    screenTop_.clear();
+    screenLeft_.clear();
+    screenW_.clear();
+    screenH_.clear();
+    const int count = static_cast<int>(pageLabels_.size());
+    if (count == 0) {
+        canvasW_ = 0;
+        canvasH_ = 0;
+        return;
+    }
+    const int K = pagesPerScreen();
+    const int cols = (K == 1) ? 1 : 2;
+    const int rows = K / cols;
+    const int screens = (count + K - 1) / K;
+    screenW_.resize(screens);
+    screenH_.resize(screens);
+    int maxWidth = 0;
+    for (int s = 0; s < screens; ++s) {
+        int colW[2] = {0, 0};
+        int rowH[2] = {0, 0};
+        for (int r = 0; r < rows; ++r) {
+            for (int c = 0; c < cols; ++c) {
+                const int idx = s * K + r * cols + c;
+                if (idx >= count) continue;
+                // 尺寸不一的页：列宽 / 行高取该列 / 行里最大的，页再各自居中留白
+                colW[c] = qMax(colW[c], pagePxW(idx));
+                rowH[r] = qMax(rowH[r], pagePxH(idx));
+            }
+        }
+        int w = 0;
+        for (int c = 0; c < cols; ++c) w += colW[c];
+        // 最后一页落单（奇数页 / 四页版式余 1~3 页）时不要把它那侧的页缝也算进屏宽，
+        // 否则这一屏整页会往左偏半个缝
+        if (colW[1] > 0) w += kPageGap;
+        int h = 0;
+        for (int r = 0; r < rows; ++r) h += rowH[r];
+        if (rowH[1] > 0) h += kPageGap;
+        screenW_[s] = w;
+        screenH_[s] = h;
+        maxWidth = qMax(maxWidth, w);
+    }
+    // 屏竖着摞；每屏在画布里水平居中（页宽不一时窄屏也不会贴左边）
+    const int gap = screenGap();
+    // 双页 / 四页缩放后内容常常比视口窄：画布至少铺满视口宽，灰色底板才不会在左右露白边
+    int totalH = kPageMargin;
+    for (int s = 0; s < screens; ++s) totalH += screenH_[s] + gap;
+    int contentW = maxWidth + 2 * kPageMargin;
+    if (scroll_ != nullptr && scroll_->viewport() != nullptr) {
+        contentW = qMax(contentW, scroll_->viewport()->width());
+    }
+    canvasW_ = contentW;
+    canvasH_ = qMax(totalH - gap + kPageMargin,
+                    scroll_ ? scroll_->viewport()->height() : 0);
+    screenTop_.resize(screens);
+    screenLeft_.resize(screens);
+    int y = kPageMargin;
+    for (int s = 0; s < screens; ++s) {
+        screenTop_[s] = y;
+        screenLeft_[s] = (canvasW_ - screenW_[s]) / 2;
+        y += screenH_[s] + gap;
+    }
+}
+
+QRect PdfViewWidget::pageRectInCanvas(int index) const {
+    const int count = static_cast<int>(pageLabels_.size());
+    if (index < 0 || index >= count) return QRect();
+    const int K = pagesPerScreen();
+    const int cols = (K == 1) ? 1 : 2;
+    const int rows = K / cols;
+    const int s = index / K;
+    if (s < 0 || s >= static_cast<int>(screenTop_.size())) return QRect();
+
+    // 这一屏的列宽 / 行高（和 layoutScreens 同一套算法）
+    int colW[2] = {0, 0};
+    int rowH[2] = {0, 0};
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c) {
+            const int idx = s * K + r * cols + c;
+            if (idx >= count) continue;
+            colW[c] = qMax(colW[c], pagePxW(idx));
+            rowH[r] = qMax(rowH[r], pagePxH(idx));
+        }
+    }
+    const int pos = index % K;
+    int x = screenLeft_[s];
+    for (int c = 0; c < pos % cols; ++c) x += colW[c] + kPageGap;
+    int y = screenTop_[s];
+    for (int r = 0; r < pos / cols; ++r) y += rowH[r] + kPageGap;
+    return QRect(x, y, pagePxW(index), pagePxH(index));
+}
+
+int PdfViewWidget::pageIndexAtCanvasPos(const QPoint& pos) const {
+    const int count = static_cast<int>(pageLabels_.size());
+    if (count <= 0) return -1;
+    // 1) 纵向正压在某几页上（同一行可能有两页）：横向取"还没越过它的最右一页"，
+    //    也就是点落在栏间缝里时归左页
+    int inRow = -1;
+    int firstInRow = -1;
+    for (int i = 0; i < count; ++i) {
+        const QRect r = pageRectInCanvas(i);
+        if (r.isEmpty() || pos.y() < r.top() || pos.y() >= r.bottom()) continue;
+        if (firstInRow < 0) firstInRow = i;
+        if (r.contains(pos)) return i;
+        if (pos.x() >= r.left()) inRow = i;
+    }
+    if (inRow >= 0) return inRow;
+    if (firstInRow >= 0) return firstInRow;
+    // 2) 落在页边距 / 页缝里：取"底边还没越过它"的第一页（缝算下一页的头），
+    //    这样 showPage 把页顶滚到视口顶部后，当前页正好是刚跳过去的那页
+    for (int i = 0; i < count; ++i) {
+        if (pageRectInCanvas(i).bottom() > pos.y()) return i;
+    }
+    return count - 1;  // 拖到最后一页下面
+}
+
+void PdfViewWidget::fitCurrentScreen() {
+    // 先按当前 zoom 量一次屏尺寸，再按比例把这一屏缩放到正好装进视口
+    layoutScreens();
+    if (screenW_.empty()) return;
+    const int screen = qBound(0, (currentPage_ - 1) / pagesPerScreen(),
+                              static_cast<int>(screenW_.size()) - 1);
+    const int sbExtent =
+        scroll_->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, scroll_) + 2;
+    const int availW = qMax(64, scroll_->viewport()->width() - 4 - sbExtent - 2 * kPageMargin);
+    const int availH =
+        qMax(64, scroll_->viewport()->height() - 4 - sbExtent - 2 * kPageMargin - screenGap());
+    const double scale = qMin(availW / qMax(1.0, double(screenW_[screen])),
+                              availH / qMax(1.0, double(screenH_[screen])));
+    zoom_ = qBound(0.08, zoom_ * scale, 8.0);
+    applyZoomToPages();  // 新 zoom 下重设每页几何（内含 layoutScreens）
+}
+
+void PdfViewWidget::setLayoutMode(LayoutMode mode) {
+    if (mode == layoutMode_) {
+        updateLayoutButton();
+        return;
+    }
+    layoutMode_ = mode;
+    updateLayoutButton();
+    if (!document_ || pageLabels_.empty()) {
+        // 还没打开文档：只记状态，等 openDocument 按这个版式排页
+        emit layoutModeChanged(pagesPerScreen());
+        return;
+    }
+
+    // 单页 = 一页、双页 = 两页并排、四页 = 2×2：切版式时把这一屏缩放到正好装进视口，
+    // 三种版式一眼就能看出差别（想再放大照旧 Ctrl+滚轮）
+    fitCurrentScreen();
+
+    // 回到当前页所在的那一屏顶部，水平方向把这一屏居中
+    const int s = qBound(0, (currentPage_ - 1) / pagesPerScreen(),
+                         static_cast<int>(screenTop_.size()) - 1);
+    scroll_->verticalScrollBar()->setValue(qMax(0, screenTop_[s] - kPageMargin));
+    QScrollBar* hs = scroll_->horizontalScrollBar();
+    hs->setValue(qBound(hs->minimum(),
+                        screenLeft_[s] + screenW_[s] / 2 - scroll_->viewport()->width() / 2,
+                        hs->maximum()));
+    // 换版式后视口顶部可能是同屏的另一页：锁定用户正在看的那一页
+    pageLock_ = currentPage_;
+    updateVisiblePages();
+    updateNavBar();
+    emit layoutModeChanged(pagesPerScreen());
+    emit zoomChanged(zoom_);
+}
+
+void PdfViewWidget::updateLayoutButton() {
+    if (layoutBtn_ == nullptr) return;
+    const char* name = "单页";
+    switch (layoutMode_) {
+        case LayoutMode::Duo: name = "双页"; break;
+        case LayoutMode::Quad: name = "四页"; break;
+        case LayoutMode::Single:
+        default: name = "单页"; break;
+    }
+    layoutBtn_->setText(TR(name) + QStringLiteral(" ▾"));
+    for (int i = 0; i < layoutActs_.size(); ++i) {
+        QAction* act = layoutActs_[i];
+        if (act == nullptr) continue;
+        const int actPages = i == 0 ? 1 : (i == 1 ? 2 : 4);
+        act->setChecked(actPages == pagesPerScreen());
+    }
 }
 
 void PdfViewWidget::updateVisiblePages() {
     if (!document_ || pageLabels_.empty()) return;
     QWidget* viewport = scroll_->viewport();
-    // 画布原点在视口坐标系里的位置（滚动后是负值）；反过来就是视口顶部落在画布上的位置
+    // 画布原点在视口坐标系里的位置（滚动后是负值）；反过来就是视口在画布上的矩形
     const QPoint canvasInViewport = canvas_->mapTo(viewport, QPoint(0, 0));
-    const int visibleTop = -canvasInViewport.y();
-    const int visibleBottom = visibleTop + viewport->height();
-    const int topLimit = visibleTop - kPrefetchPx;
-    const int bottomLimit = visibleBottom + kPrefetchPx;
+    const QRect visible(-canvasInViewport.x(), -canvasInViewport.y(), viewport->width(),
+                        viewport->height());
 
     // 页位置按数据算（与 showPage 同源）：布局没跑完时 QLabel::geometry() 全是 0，
     // 按它会把所有页都判成"在视口附近"，一次性渲染整份文档。
-    int top = kPageMargin;
     for (int i = 0; i < static_cast<int>(pageLabels_.size()); ++i) {
-        const int height = qMax(1, int(pageHpt_[i] * zoom_ + 0.5));
-        const bool nearViewport = (top + height) >= topLimit && top <= bottomLimit;
-        if (nearViewport && !pageRendered_[i]) {
+        // 上下（和左右）各多看 400px：滚过去之前先把位图备好
+        const QRect near = pageRectInCanvas(i).adjusted(-kPrefetchPx, -kPrefetchPx, kPrefetchPx,
+                                                        kPrefetchPx);
+        const bool isNear = near.intersects(visible);
+        if (isNear && !pageRendered_[i]) {
             renderPageAt(i);
-        } else if (!nearViewport && pageRendered_[i]) {
+        } else if (!isNear && pageRendered_[i]) {
             // 离得远的页把位图放掉，80 页文档滚一遍也不会把内存吃满
             pageLabels_[i]->clear();
             pageLabels_[i]->setText(TR("第 %1 页").arg(i + 1));
             pageRendered_[i] = false;
         }
-        top += height + kPageGap;
     }
     // 这一轮把新页渲染出来了（或把远处的页放了）：选中块跟着位图重新贴一遍
     updateSelectionOverlays();
@@ -1235,42 +1495,38 @@ void PdfViewWidget::syncCurrentPage() {
     if (!document_ || pageLabels_.empty()) return;
     QScrollBar* vs = scroll_->verticalScrollBar();
     QWidget* viewport = scroll_->viewport();
-    const int topY = -canvas_->mapTo(viewport, QPoint(0, 0)).y();
-    int target = currentPage_;
+    const QPoint canvasInViewport = canvas_->mapTo(viewport, QPoint(0, 0));
+    const int topY = -canvasInViewport.y();
+    // 视口左上角（往下 1px）落在哪页就是当前页；双页/四页时它自然是这一屏的左上那页
+    const int probe = pageIndexAtCanvasPos(QPoint(-canvasInViewport.x() + 1, topY + 1));
+    const bool atBottom = topY + viewport->height() >= canvas_->height() - 2 && vs->maximum() > 0;
+    int target = currentPage_ - 1;  // 0 基
+    int reference = probe;          // 判断"锁还在不在同一屏"用的参照页
     if (topY <= 0) {
-        target = 1;
-    } else if (topY + viewport->height() >= canvas_->height() - 2 && vs->maximum() > 0) {
+        target = 0;
+        reference = 0;
+    } else if (atBottom) {
         // 已经拉到底：算最后一页，不然离页脚还缺点距离时会被判成倒数第二页
-        target = pageCount_;
-    } else {
-        const int probe = topY + 1;  // 视口顶部往下 1px 落在哪页
-        target = pageCount_;
-        // 取"探测点还没越过底部"的第一页：probe 落在页与页之间的缝里时算下一页，
-        // 否则 showPage() 把页顶精确滚到视口顶部后，页码会被判成最后一页。
-        int top = kPageMargin;
-        for (int i = 0; i < static_cast<int>(pageLabels_.size()); ++i) {
-            const int height = qMax(1, int(pageHpt_[i] * zoom_ + 0.5));
-            if (probe < top + height) {
-                target = i + 1;
-                break;
-            }
-            top += height + kPageGap;
+        target = pageCount_ - 1;
+        reference = pageCount_ - 1;
+    } else if (probe >= 0) {
+        target = probe;
+    }
+    // showPage 跳过来的那一页锁着：多页版式下视口顶部可能是同屏的另一页（比如四页版式跳到
+    // 第 4 页，顶部看到的是第 3 页），锁只要还落在同一屏里就一直算"当前页"，滚出这一屏才放开
+    if (pageLock_ >= 0 && reference >= 0) {
+        const int K = pagesPerScreen();
+        if ((pageLock_ - 1) / K == reference / K) {
+            target = pageLock_ - 1;
+        } else {
+            pageLock_ = -1;
         }
     }
-    if (target == currentPage_) return;
-    currentPage_ = target;
+    const int page = qBound(1, target + 1, pageCount_);
+    if (page == currentPage_) return;
+    currentPage_ = page;
     updateNavBar();
     emit pageChanged(currentPage_, pageCount_);
-}
-
-bool PdfViewWidget::pageSizePt(double* widthPt, double* heightPt) const {
-    if (!document_) return false;
-    pw::PageInfo info;
-    if (!document_->pageInfo(currentPage_ - 1, &info).ok()) return false;
-    if (info.widthPt <= 0.0 || info.heightPt <= 0.0) return false;
-    *widthPt = info.widthPt;
-    *heightPt = info.heightPt;
-    return true;
 }
 
 void PdfViewWidget::zoomAt(double zoom, const QPoint& viewportPos) {
@@ -1313,26 +1569,29 @@ void PdfViewWidget::zoomOut() {
 }
 
 void PdfViewWidget::fitWidth() {
-    double w = 0.0;
-    double h = 0.0;
-    if (!pageSizePt(&w, &h)) return;
-    const int availW = qMax(64, scroll_->viewport()->width() - 4);
+    if (!document_ || screenW_.empty()) return;
+    const int screen = qBound(0, (currentPage_ - 1) / pagesPerScreen(),
+                              static_cast<int>(screenW_.size()) - 1);
     const int sbExtent = scroll_->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, scroll_) + 2;
     // 连续滚动时竖直滚条基本一直在，它会吃掉十几像素宽度；画布两侧还各留了 12px 页边距，
-    // 这两笔都必须先扣掉，否则算出的"刚好贴合"会冒出横向滚动条
-    const int fitW = qMax(64, availW - sbExtent - 2 * kPageMargin);
-    setZoom(fitW / w);
+    // 这两笔都必须先扣掉，否则算出的"刚好贴合"会冒出横向滚动条。
+    // 屏宽是当前 zoom 下量出来的 px，按比例缩放就是"这一屏刚好铺满视口宽"
+    const int fitW = qMax(64, scroll_->viewport()->width() - 4 - sbExtent - 2 * kPageMargin);
+    setZoom(zoom_ * fitW / qMax(1.0, double(screenW_[screen])));
 }
 
 void PdfViewWidget::fitPage() {
-    double w = 0.0;
-    double h = 0.0;
-    if (!pageSizePt(&w, &h)) return;
+    if (!document_ || screenW_.empty()) return;
+    const int screen = qBound(0, (currentPage_ - 1) / pagesPerScreen(),
+                              static_cast<int>(screenW_.size()) - 1);
     const int sbExtent = scroll_->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, scroll_) + 2;
-    // 一页装进视口：宽高都扣掉滚条、页面控件外的留白和页间距，放大后只需上下滚着看后面几页
+    // 一屏装进视口：宽高都扣掉滚条、页面控件外的留白和屏间缝。
+    // 单页 = 整页、双页 = 两页并排、四页 = 2×2，都按"当前这一屏"算
     const int availW = qMax(64, scroll_->viewport()->width() - 4 - sbExtent - 2 * kPageMargin);
-    const int availH = qMax(64, scroll_->viewport()->height() - 4 - sbExtent - kPageGap - 2 * kPageMargin);
-    setZoom(qMin(availW / w, availH / h));
+    const int availH =
+        qMax(64, scroll_->viewport()->height() - 4 - sbExtent - screenGap() - 2 * kPageMargin);
+    setZoom(zoom_ * qMin(availW / qMax(1.0, double(screenW_[screen])),
+                         availH / qMax(1.0, double(screenH_[screen]))));
 }
 
 QLabel* PdfViewWidget::pageLabelAt(int page) const {
@@ -1356,16 +1615,22 @@ void PdfViewWidget::showPage(int page1) {
     if (page1 < 1) page1 = 1;
     if (page1 > pageCount_) page1 = pageCount_;
     currentPage_ = page1;
+    // 记住用户跳到哪页：多页版式下这一屏的左上页可能不是它，别被同步逻辑改回去
+    pageLock_ = page1;
 
-    // 先把这一页渲染出来，再滚到它的页顶（不是滚到画布最上面）
+    // 先把这一页渲染出来，再滚到它所在那一屏的顶部（不是滚到画布最上面）
     renderPageAt(page1 - 1);
-    // 页顶位置按数据算，不读 QLabel::geometry()：刚 openDocument / buildPages 之后布局还没跑，
+    // 屏顶位置按数据算，不读 QLabel::geometry()：刚 openDocument / buildPages 之后布局还没跑，
     // geometry 全是 0，按它算就会滚回顶部——这就是"改完跳回首页"的来源。
-    int top = kPageMargin;
-    for (int i = 0; i + 1 < page1; ++i) {
-        top += qMax(1, int(pageHpt_[i] * zoom_ + 0.5)) + kPageGap;
-    }
-    scroll_->verticalScrollBar()->setValue(qMax(0, top - kPageMargin));
+    const int screen = qBound(0, (page1 - 1) / pagesPerScreen(),
+                              static_cast<int>(screenTop_.size()) - 1);
+    scroll_->verticalScrollBar()->setValue(qMax(0, screenTop_[screen] - kPageMargin));
+    // 水平方向把这一屏居中（单页时画布比视口窄，滚动条最大值是 0，这句等于没动）
+    QScrollBar* hs = scroll_->horizontalScrollBar();
+    hs->setValue(qBound(hs->minimum(),
+                        screenLeft_[screen] + screenW_[screen] / 2 -
+                            scroll_->viewport()->width() / 2,
+                        hs->maximum()));
     updateVisiblePages();
     updateNavBar();
     emit pageChanged(currentPage_, pageCount_);
